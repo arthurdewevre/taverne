@@ -7,14 +7,15 @@ import { callText, KNOWN_MODELS, PRICING } from '../ai/client'
 import { MATURITY_LABELS } from '../ai/prompts'
 import { DICE_SKINS, D20 } from '../ui/Dice'
 import { BOARD_SKINS } from './Combat'
-import { downloadJson, exportAll, importAll, syncPull, syncPush } from '../db'
+import { downloadJson, exportAll, importAll } from '../db'
+import { parseSyncConfig, syncConfigString, syncNow } from '../sync'
 import type { Backup } from '../db'
 import { loadPlaylist, playTrack, setMusicVolume, stopMusic } from '../ui/fx'
 import type { Track } from '../ui/fx'
 import { d20 } from '../engine/dice'
 
 export function Settings() {
-  const { settings: s, setSettings, apiKey, setApiKey, go, camp, notify } = useStore()
+  const { settings: s, setSettings, apiKey, setApiKey, go, camp, notify, sync } = useStore()
   const [keyInput, setKeyInput] = useState('')
   const [test, setTest] = useState<string | null>(null)
   const [tracks, setTracks] = useState<Track[] | null>(null)
@@ -294,44 +295,62 @@ export function Settings() {
               try {
                 const r = await importAll(JSON.parse(await f.text()) as Backup)
                 notify(`Restauré : ${r.campaigns} campagne(s), ${r.worlds} version(s) de monde, ${r.characters} personnage(s).`)
+                useStore.getState().touch()
               } catch (err) {
                 notify(err instanceof Error ? err.message : String(err))
               }
             }}
           />
         </div>
-        <h3 style={{ marginTop: 10 }}>Synchro (facultative)</h3>
-        <p className="small muted">Un petit Cloudflare Worker + KV (voir README) garde une copie en ligne. L’URL et le jeton restent sur l’appareil.</p>
-        <input type="url" placeholder="https://taverne-sync.exemple.workers.dev" value={s.syncUrl} onChange={(e) => set('syncUrl', e.target.value.trim())} />
-        <input type="password" placeholder="Jeton secret" value={s.syncToken} onChange={(e) => set('syncToken', e.target.value)} />
+        <h3 style={{ marginTop: 10 }}>Synchro entre appareils</h3>
+        <p className="small muted">
+          Avec un petit serveur Cloudflare (voir README), tes parties se synchronisent toutes seules : à l’ouverture, au retour sur l’app et quelques secondes après chaque tour. Rien n’est écrasé : les deux copies sont fusionnées. Sur un nouvel appareil, colle la configuration copiée depuis un appareil déjà réglé.
+        </p>
+        <input
+          type="text"
+          placeholder="Adresse du serveur, ou configuration collée (taverne-sync:…)"
+          value={s.syncUrl}
+          autoComplete="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          onChange={(e) => {
+            const cfg = parseSyncConfig(e.target.value)
+            if (cfg) {
+              setSettings({ syncUrl: cfg.url, syncToken: cfg.token })
+              notify('Synchro configurée.')
+            } else set('syncUrl', e.target.value.trim())
+          }}
+        />
+        <input type="password" placeholder="Jeton secret" value={s.syncToken} autoComplete="off" onChange={(e) => set('syncToken', e.target.value.trim())} />
+        <p className="small" style={{ margin: '4px 0' }}>
+          {!s.syncUrl || !s.syncToken
+            ? 'Synchro désactivée.'
+            : sync.running
+              ? 'Synchronisation…'
+              : sync.error
+                ? `⚠ Synchro impossible : ${sync.error}.`
+                : sync.at
+                  ? `✓ Synchronisé à ${new Date(sync.at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}.`
+                  : 'En attente de la première synchro.'}
+        </p>
         <div className="row">
-          <button
-            className="btn small"
-            disabled={!s.syncUrl || !s.syncToken}
-            onClick={async () => {
-              try {
-                await syncPush(s.syncUrl, s.syncToken)
-                notify('Sauvegarde envoyée.')
-              } catch (e) {
-                notify(e instanceof Error ? e.message : String(e))
-              }
-            }}
-          >
-            Envoyer
+          <button className="btn small" disabled={!s.syncUrl || !s.syncToken || sync.running} onClick={() => void syncNow()}>
+            Synchroniser maintenant
           </button>
           <button
             className="btn small"
             disabled={!s.syncUrl || !s.syncToken}
             onClick={async () => {
+              const text = syncConfigString(s.syncUrl, s.syncToken)
               try {
-                const r = await syncPull(s.syncUrl, s.syncToken)
-                notify(`Récupéré : ${r.campaigns} campagne(s) plus récente(s).`)
-              } catch (e) {
-                notify(e instanceof Error ? e.message : String(e))
+                await navigator.clipboard.writeText(text)
+                notify('Configuration copiée. Colle-la dans le champ d’adresse sur ton autre appareil.')
+              } catch {
+                window.prompt('Copie cette configuration :', text)
               }
             }}
           >
-            Récupérer
+            Copier pour un autre appareil
           </button>
         </div>
       </section>

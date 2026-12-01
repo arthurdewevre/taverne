@@ -9,6 +9,7 @@ import { Worlds } from './screens/Worlds'
 import { WorldEditor } from './screens/WorldEditor'
 import { Game } from './screens/Game'
 import { Settings } from './screens/Settings'
+import { startAutoSync, syncNow } from './sync'
 
 /** Enregistre les mondes fournis avec l'app s'ils manquent (une version par BUILTIN_VERSION). */
 async function seedWorlds(): Promise<void> {
@@ -24,7 +25,11 @@ export default function App() {
   useEffect(() => {
     void seedWorlds()
       .catch((e) => console.error('Mondes intégrés :', e))
-      .finally(() => setReady(true))
+      .finally(() => {
+        setReady(true)
+        startAutoSync()
+        void syncNow()
+      })
   }, [])
 
   useEffect(() => {

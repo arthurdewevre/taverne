@@ -80,19 +80,24 @@ Pour un simple essai sur le Wi-Fi de la maison : `npm run dev -- --host`, puis o
 - **Réglages › Restaurer** le recharge sur un autre appareil. La version la plus récente de chaque campagne est conservée.
 - Une partie est enregistrée **à chaque action**, combat compris : tu peux fermer l'app en plein combat et reprendre au même endroit.
 
-### Synchro entre appareils (facultative)
+### Parties centralisées : synchro automatique entre appareils (facultative)
 
-Un petit Cloudflare Worker + KV (gratuit) garde une copie de la sauvegarde en ligne :
+Un petit Cloudflare Worker + KV (gratuit) garde une copie de tes parties en ligne. Une fois réglé, tout est **automatique** : l'app se synchronise à l'ouverture, quand tu reviens dessus, toutes les 2 minutes quand elle est affichée et quelques secondes après chaque tour. Rien n'est écrasé : la copie en ligne et celle de l'appareil sont **fusionnées** (la version la plus récente de chaque partie gagne, et une partie supprimée l'est partout). La clé API n'est jamais envoyée.
+
+Mise en place, une seule fois :
 
 ```bash
 cd worker
-npx wrangler login
+npx wrangler login                            # ouvre Cloudflare dans le navigateur : « Allow »
 npx wrangler kv namespace create TAVERNE      # copie l'id renvoyé dans wrangler.toml
-npx wrangler secret put SYNC_TOKEN            # choisis un long jeton secret
 npx wrangler deploy                           # affiche l'URL du Worker
+npx wrangler secret put SYNC_TOKEN            # choisis un long jeton secret
 ```
 
-Dans **Réglages › Synchro**, indique l'URL du Worker et le jeton, puis utilise **Envoyer** et **Récupérer**. La clé API n'est jamais envoyée.
+1. Sur un premier appareil : **Réglages › Synchro entre appareils**, indique l'URL du Worker et le jeton. « ✓ Synchronisé à … » s'affiche.
+2. Touche **Copier pour un autre appareil**, envoie le texte copié (`taverne-sync:…`) sur l'autre appareil (AirDrop, Notes…) et colle-le dans le champ d'adresse de ses Réglages. C'est tout.
+
+Si deux appareils jouent la **même** partie en même temps, c'est le dernier tour joué qui gagne : joue une partie donnée sur un appareil à la fois.
 
 ## 7. Créer ton propre monde
 

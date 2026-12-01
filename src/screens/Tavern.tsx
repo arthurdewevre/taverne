@@ -14,7 +14,7 @@ function playedLabel(t: number): string {
 }
 
 export function Tavern() {
-  const { go, openCampaign, apiKey, notify } = useStore()
+  const { go, openCampaign, apiKey, notify, rev } = useStore()
   const [camps, setCamps] = useState<Campaign[] | null>(null)
   const [worlds, setWorlds] = useState<WorldBible[]>([])
   const [busy, setBusy] = useState(false)
@@ -25,7 +25,7 @@ export function Tavern() {
   }
   useEffect(() => {
     void refresh()
-  }, [])
+  }, [rev]) // rev change aussi quand la synchro apporte des parties d'un autre appareil
 
   /** Aventure rapide : personnage tiré localement, monde prédéfini, ouverture générée à l'arrivée. */
   const quick = async () => {

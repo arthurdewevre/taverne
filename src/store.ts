@@ -9,6 +9,7 @@ import type { Settings } from './game/settings'
 import { loadApiKey, loadSettings, saveApiKey, saveSettings, aiConfig } from './game/settings'
 import type { GameDeps } from './game/turn'
 import { getWorld, saveCampaign } from './db'
+import type { SyncStatus } from './sync'
 
 export type Screen = 'taverne' | 'nouvelle' | 'personnage' | 'mondes' | 'editeur' | 'partie' | 'reglages'
 
@@ -21,6 +22,7 @@ interface UiState {
   world: WorldBible | null
   rev: number
   toast: string | null
+  sync: SyncStatus
   go: (s: Screen) => void
   openEditor: (worldId: string) => void
   setSettings: (patch: Partial<Settings>) => void
@@ -42,6 +44,7 @@ export const useStore = create<UiState>((set, get) => ({
   world: null,
   rev: 0,
   toast: null,
+  sync: { at: null, error: null, running: false },
   go: (screen) => set({ screen }),
   openEditor: (worldId) => set({ editorWorldId: worldId, screen: 'editeur' }),
   setSettings: (patch) => {

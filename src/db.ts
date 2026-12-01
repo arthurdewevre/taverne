@@ -39,9 +39,11 @@ export async function getCampaign(id: string): Promise<Campaign | undefined> {
 export async function saveCampaign(c: Campaign): Promise<void> {
   c.updatedAt = Date.now()
   await (await db()).put('campaigns', JSON.parse(JSON.stringify(c)) as Campaign)
+  changed()
 }
 export async function deleteCampaign(id: string): Promise<void> {
   await (await db()).delete('campaigns', id)
+  bury(`campaign:${id}`)
 }
 
 // --- Mondes (chaque version est conservée : une campagne indique la version utilisée)
@@ -49,6 +51,7 @@ const wkey = (w: { id: string; version: number }) => `${w.id}@${w.version}`
 
 export async function saveWorld(w: WorldBible): Promise<void> {
   await (await db()).put('worlds', JSON.parse(JSON.stringify(w)) as WorldBible, wkey(w))
+  if (!w.builtin) changed()
 }
 export async function getWorld(id: string, version?: number): Promise<WorldBible | undefined> {
   const d = await db()
@@ -73,6 +76,7 @@ export async function worldVersions(id: string): Promise<number[]> {
 export async function deleteWorld(id: string): Promise<void> {
   const d = await db()
   for (const w of await d.getAllFromIndex('worlds', 'byId', id)) await d.delete('worlds', wkey(w))
+  bury(`world:${id}`)
 }
 
 // --- Personnages enregistrés
@@ -81,9 +85,47 @@ export async function listCharacters(): Promise<Character[]> {
 }
 export async function saveCharacter(c: Character): Promise<void> {
   await (await db()).put('characters', JSON.parse(JSON.stringify(c)) as Character)
+  changed()
 }
 export async function deleteCharacter(id: string): Promise<void> {
   await (await db()).delete('characters', id)
+  bury(`character:${id}`)
+}
+
+// --- Suppressions mémorisées : sans elles, la synchro ferait réapparaître
+// un élément supprimé sur un appareil mais encore présent sur un autre.
+/** « campaign:id », « world:id » ou « character:id » → date de suppression. */
+export type Tombstones = Record<string, number>
+const TOMBS_KEY = 'taverne.supprimes'
+
+export function loadTombstones(): Tombstones {
+  try {
+    return (JSON.parse(localStorage.getItem(TOMBS_KEY) ?? '{}') as Tombstones) ?? {}
+  } catch {
+    return {}
+  }
+}
+function saveTombstones(t: Tombstones): void {
+  try {
+    localStorage.setItem(TOMBS_KEY, JSON.stringify(t))
+  } catch {
+    /* stockage indisponible : la suppression ne sera simplement pas propagée */
+  }
+}
+function bury(key: string): void {
+  saveTombstones({ ...loadTombstones(), [key]: Date.now() })
+  changed()
+}
+
+// --- Abonnement aux modifications locales (utilisé par la synchro automatique)
+const listeners = new Set<() => void>()
+let muted = 0
+export function onLocalChange(cb: () => void): () => void {
+  listeners.add(cb)
+  return () => listeners.delete(cb)
+}
+function changed(): void {
+  if (!muted) for (const cb of listeners) cb()
 }
 
 // --- Sauvegarde / restauration
@@ -94,28 +136,99 @@ export interface Backup {
   campaigns: Campaign[]
   worlds: WorldBible[]
   characters: Character[]
+  /** Suppressions à propager (absent des anciennes sauvegardes). */
+  deleted?: Tombstones
 }
 
 export async function exportAll(): Promise<Backup> {
   const d = await db()
-  return { app: 'taverne', version: 1, exportedAt: Date.now(), campaigns: await d.getAll('campaigns'), worlds: (await d.getAll('worlds')).filter((w) => !w.builtin), characters: await d.getAll('characters') }
+  return {
+    app: 'taverne',
+    version: 1,
+    exportedAt: Date.now(),
+    campaigns: await d.getAll('campaigns'),
+    worlds: (await d.getAll('worlds')).filter((w) => !w.builtin),
+    characters: await d.getAll('characters'),
+    deleted: loadTombstones(),
+  }
 }
 
-/** Fusionne une sauvegarde : l'élément le plus récent gagne. */
-export async function importAll(b: Backup): Promise<{ campaigns: number; worlds: number; characters: number }> {
+/**
+ * Fusionne une sauvegarde : l'élément le plus récent gagne, et une suppression
+ * l'emporte sur toute version antérieure à la suppression.
+ */
+export async function importAll(b: Backup): Promise<{ campaigns: number; worlds: number; characters: number; deleted: number }> {
   if (b?.app !== 'taverne') throw new Error('Fichier de sauvegarde non reconnu')
   const d = await db()
+  const tombs = loadTombstones()
+  for (const [k, t] of Object.entries(b.deleted ?? {})) if (!(tombs[k] >= t)) tombs[k] = t
+  saveTombstones(tombs)
+  const dead = (kind: string, id: string, updatedAt: number) => {
+    const t = tombs[`${kind}:${id}`]
+    return t !== undefined && t >= updatedAt
+  }
   let nc = 0
+  let nw = 0
+  let nch = 0
+  let nd = 0
   for (const c of b.campaigns ?? []) {
+    if (dead('campaign', c.id, c.updatedAt)) continue
     const cur = await d.get('campaigns', c.id)
-    if (!cur || cur.updatedAt <= c.updatedAt) {
+    if (!cur || cur.updatedAt < c.updatedAt) {
       await d.put('campaigns', c)
       nc++
     }
   }
-  for (const w of b.worlds ?? []) await d.put('worlds', w, wkey(w))
-  for (const c of b.characters ?? []) await d.put('characters', c)
-  return { campaigns: nc, worlds: b.worlds?.length ?? 0, characters: b.characters?.length ?? 0 }
+  for (const w of b.worlds ?? []) {
+    if (dead('world', w.id, w.updatedAt) || (await d.get('worlds', wkey(w)))) continue
+    await d.put('worlds', w, wkey(w))
+    nw++
+  }
+  for (const c of b.characters ?? []) {
+    if (dead('character', c.id, 0) || (await d.get('characters', c.id))) continue
+    await d.put('characters', c)
+    nch++
+  }
+  // Applique localement les suppressions faites ailleurs
+  for (const c of await d.getAll('campaigns')) {
+    if (!dead('campaign', c.id, c.updatedAt)) continue
+    await d.delete('campaigns', c.id)
+    nd++
+  }
+  for (const w of await d.getAll('worlds')) {
+    if (w.builtin || !dead('world', w.id, w.updatedAt)) continue
+    await d.delete('worlds', wkey(w))
+    nd++
+  }
+  for (const c of await d.getAll('characters')) {
+    if (!dead('character', c.id, 0)) continue
+    await d.delete('characters', c.id)
+    nd++
+  }
+  return { campaigns: nc, worlds: nw, characters: nch, deleted: nd }
+}
+
+/** Vrai si `remote` ne contient pas déjà tout ce que l'appareil possède. */
+export async function differsFrom(remote: Backup): Promise<boolean> {
+  const local = await exportAll()
+  const rc = new Map((remote.campaigns ?? []).map((c) => [c.id, c.updatedAt]))
+  if (local.campaigns.some((c) => !(rc.get(c.id)! >= c.updatedAt))) return true
+  const rw = new Set((remote.worlds ?? []).map(wkey))
+  if (local.worlds.some((w) => !rw.has(wkey(w)))) return true
+  const rch = new Set((remote.characters ?? []).map((c) => c.id))
+  if (local.characters.some((c) => !rch.has(c.id))) return true
+  const rd = remote.deleted ?? {}
+  return Object.entries(local.deleted ?? {}).some(([k, t]) => !(rd[k] >= t))
+}
+
+/** Exécute `fn` sans signaler de modification locale (import venant de la synchro). */
+export async function quietly<T>(fn: () => Promise<T>): Promise<T> {
+  muted++
+  try {
+    return await fn()
+  } finally {
+    muted--
+  }
 }
 
 export function downloadJson(data: unknown, filename: string): void {
@@ -126,16 +239,4 @@ export function downloadJson(data: unknown, filename: string): void {
   a.download = filename
   a.click()
   setTimeout(() => URL.revokeObjectURL(url), 2000)
-}
-
-// --- Synchro optionnelle (Cloudflare Worker + KV, voir README)
-export async function syncPush(url: string, token: string): Promise<void> {
-  const r = await fetch(url.replace(/\/$/, '') + '/backup', { method: 'PUT', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(await exportAll()) })
-  if (!r.ok) throw new Error(`Synchro : erreur ${r.status}`)
-}
-
-export async function syncPull(url: string, token: string): Promise<ReturnType<typeof importAll>> {
-  const r = await fetch(url.replace(/\/$/, '') + '/backup', { headers: { authorization: `Bearer ${token}` } })
-  if (!r.ok) throw new Error(`Synchro : erreur ${r.status}`)
-  return importAll((await r.json()) as Backup)
 }

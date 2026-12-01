@@ -20,7 +20,7 @@ export default {
     if (!env.SYNC_TOKEN || auth !== `Bearer ${env.SYNC_TOKEN}`) return new Response('Jeton invalide', { status: 401, headers: CORS })
     if (request.method === 'GET') {
       const data = await env.TAVERNE.get('backup')
-      return new Response(data ?? '{"app":"taverne","version":1,"campaigns":[],"worlds":[],"characters":[]}', { headers: { ...CORS, 'content-type': 'application/json' } })
+      return new Response(data ?? '{"app":"taverne","version":1,"campaigns":[],"worlds":[],"characters":[]}', { headers: { ...CORS, 'content-type': 'application/json', 'cache-control': 'no-store' } })
     }
     if (request.method === 'PUT') {
       const body = await request.text()

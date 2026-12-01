@@ -5,4 +5,4 @@ compatibility_date = "2026-11-01"
 # Remplace l'id par celui renvoyé par : npx wrangler kv namespace create TAVERNE
 [[kv_namespaces]]
 binding = "TAVERNE"
-id = "A_REMPLACER"
+id = "2968778848274c098b65310be2868e3a"

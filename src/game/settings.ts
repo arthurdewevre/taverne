@@ -1,0 +1,136 @@
+/**
+ * Réglages de l'app. La clé API est stockée à part, uniquement sur cet appareil
+ * (localStorage), et n'est jamais affichée en clair ni exportée.
+ */
+import type { AiConfig, Effort } from '../ai/client'
+import { DEFAULT_MODELS } from '../ai/client'
+import type { StyleSettings } from '../ai/prompts'
+
+export interface Settings {
+  narratorModel: string
+  arbiterModel: string
+  cheapModel: string
+  strongArbiter: boolean
+  effort: Effort
+  fallbacks: boolean
+  cacheTtl: '5m' | '1h'
+  language: string
+  length: StyleSettings['length']
+  maturity: number
+  person: StyleSettings['person']
+  suggestions: boolean
+  continuityCheck: boolean
+  autoRoll: boolean // « dés aléatoires » : lancer sans glisser
+  dice3d: boolean
+  diceSkin: string
+  boardSkin: string
+  sounds: boolean
+  vibration: boolean
+  musicVolume: number
+  musicAuto: boolean
+  theme: 'sombre' | 'clair'
+  fontScale: number // en %
+  additionMode: 'strict' | 'souple'
+  quickCombatAuto: boolean // escarmouches mineures résolues sans plateau
+  enemyAI: 'ia' | 'script'
+  developer: boolean
+  notifications: boolean
+  syncUrl: string
+  syncToken: string
+  thresholdsBlocking: boolean
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  narratorModel: DEFAULT_MODELS.narrator,
+  arbiterModel: DEFAULT_MODELS.arbiter,
+  cheapModel: DEFAULT_MODELS.cheap,
+  strongArbiter: true,
+  effort: 'low',
+  fallbacks: true,
+  cacheTtl: '5m',
+  language: 'français',
+  length: 'moyenne',
+  maturity: 2,
+  person: 'troisieme',
+  suggestions: true,
+  continuityCheck: true,
+  autoRoll: false,
+  dice3d: true,
+  diceSkin: 'obsidienne',
+  boardSkin: 'taverne',
+  sounds: true,
+  vibration: true,
+  musicVolume: 40,
+  musicAuto: false,
+  theme: 'sombre',
+  fontScale: 100,
+  additionMode: 'strict',
+  quickCombatAuto: true,
+  enemyAI: 'ia',
+  developer: false,
+  notifications: false,
+  syncUrl: '',
+  syncToken: '',
+  thresholdsBlocking: false,
+}
+
+const SETTINGS_KEY = 'taverne.settings'
+const KEY_KEY = 'taverne.apiKey'
+
+function safeGet(k: string): string | null {
+  try {
+    return globalThis.localStorage?.getItem(k) ?? null
+  } catch {
+    return null
+  }
+}
+function safeSet(k: string, v: string | null): void {
+  try {
+    if (v === null) globalThis.localStorage?.removeItem(k)
+    else globalThis.localStorage?.setItem(k, v)
+  } catch {
+    /* stockage indisponible (navigation privée) */
+  }
+}
+
+export function loadSettings(): Settings {
+  try {
+    const raw = safeGet(SETTINGS_KEY)
+    return raw ? { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<Settings>) } : { ...DEFAULT_SETTINGS }
+  } catch {
+    return { ...DEFAULT_SETTINGS }
+  }
+}
+
+export function saveSettings(s: Settings): void {
+  safeSet(SETTINGS_KEY, JSON.stringify(s))
+}
+
+export function loadApiKey(): string {
+  return safeGet(KEY_KEY) ?? ''
+}
+
+export function saveApiKey(k: string): void {
+  safeSet(KEY_KEY, k.trim() || null)
+}
+
+export function maskKey(k: string): string {
+  return k ? `${k.slice(0, 7)}…${k.slice(-4)}` : ''
+}
+
+export function aiConfig(s: Settings, apiKey: string): AiConfig {
+  return {
+    apiKey,
+    narratorModel: s.narratorModel,
+    arbiterModel: s.arbiterModel,
+    cheapModel: s.cheapModel,
+    strongArbiter: s.strongArbiter,
+    effort: s.effort,
+    fallbacks: s.fallbacks,
+    cacheTtl: s.cacheTtl,
+  }
+}
+
+export function styleOf(s: Settings): StyleSettings {
+  return { language: s.language, length: s.length, maturity: s.maturity, person: s.person }
+}

@@ -1,0 +1,8 @@
+name = "taverne-sync"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+# Remplace l'id par celui renvoyé par : npx wrangler kv namespace create TAVERNE
+[[kv_namespaces]]
+binding = "TAVERNE"
+id = "A_REMPLACER"

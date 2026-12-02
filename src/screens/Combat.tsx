@@ -13,8 +13,7 @@ import { callJSON } from '../ai/client'
 import { skillCheck, skillModifier, SKILL_NAMES, DC_TABLE } from '../engine/rules'
 import { DIFFICULTIES } from '../engine/schemas'
 import { sfxDice, vibrate, playMood } from '../ui/fx'
-
-const CELL = 40
+import { IsoBoard, figureFor } from '../ui/IsoBoard'
 
 export const BOARD_SKINS: Record<string, { floor: string; grid: string; wall: string; label: string }> = {
   taverne: { floor: '#2a2119', grid: '#3d3024', wall: '#0e0b08', label: 'Planches' },
@@ -23,7 +22,6 @@ export const BOARD_SKINS: Record<string, { floor: string; grid: string; wall: st
   aube: { floor: '#cdbb98', grid: '#b39f7a', wall: '#5a4a35', label: 'Aube' },
 }
 
-const TILE_FILL: Partial<Record<Tile, string>> = { '~': '#21485e', ':': '#5a4a3a', o: '#6b4f2f', c: '#5d5141', h: '#4a5a3a', '=': '#6d6458', O: '#050505', '*': '#2a2119', ',': '#3c4a2c' }
 const TILE_LABEL: Record<Tile, string> = { '.': 'sol', '#': 'mur', '~': 'eau (difficile)', ':': 'décombres (difficile)', o: 'obstacle (demi-couvert)', c: 'muret (couvert, difficile)', h: 'hauteur', '=': 'escalier (difficile)', O: 'trou', '*': 'sol', ',': 'terrain difficile' }
 
 type Mode = null | 'move' | 'attack' | 'spell' | 'help' | 'order'
@@ -247,12 +245,12 @@ export function CombatScreen() {
   }
 
   // --- Zoom / déplacement du plateau (pincement, molette, glisser)
-  const [view, setView] = useState({ k: 1, x: 0, y: 0 })
-  const pointers = useRef(new Map<number, { x: number; y: number }>())
-  const gesture = useRef<{ moved: boolean; dist0?: number; k0?: number } | null>(null)
-  const W = s.width * CELL
-  const H = s.height * CELL
   const skin = BOARD_SKINS[settings.boardSkin] ?? BOARD_SKINS.taverne
+  const figureOf = (c: Combatant) => {
+    const npc = c.refId ? camp!.state.npcs[c.refId] : undefined
+    const role = npc?.companionRole
+    return figureFor(c, role ? { animal: role === 'bete' || role === 'bete_lourde', heavy: role === 'bete_lourde' } : undefined)
+  }
 
   const stealth = skillModifier(ch, 'Discrétion').mod
   const consumables = ch.inventory.filter((i) => i.category === 'consommable')
@@ -343,86 +341,22 @@ export function CombatScreen() {
         </div>
       </div>
 
-      <div
-        className="board-wrap"
-        onWheel={(e) => setView((v) => ({ ...v, k: Math.max(0.5, Math.min(3, v.k * (e.deltaY < 0 ? 1.1 : 0.9))) }))}
-        onPointerDown={(e) => {
-          pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
-          gesture.current = { moved: false }
-          if (pointers.current.size === 2) {
-            const [a, b] = [...pointers.current.values()]
-            gesture.current = { moved: true, dist0: Math.hypot(a.x - b.x, a.y - b.y), k0: view.k }
-          }
-        }}
-        onPointerMove={(e) => {
-          const prev = pointers.current.get(e.pointerId)
-          if (!prev) return
-          pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
-          if (pointers.current.size === 2 && gesture.current?.dist0) {
-            const [a, b] = [...pointers.current.values()]
-            const d = Math.hypot(a.x - b.x, a.y - b.y)
-            setView((v) => ({ ...v, k: Math.max(0.5, Math.min(3, (gesture.current!.k0 ?? 1) * (d / gesture.current!.dist0!))) }))
-          } else if (pointers.current.size === 1) {
-            const dx = e.clientX - prev.x
-            const dy = e.clientY - prev.y
-            if (Math.abs(dx) + Math.abs(dy) > 2 && gesture.current) gesture.current.moved = true
-            if (gesture.current?.moved) setView((v) => ({ ...v, x: v.x + dx, y: v.y + dy }))
-          }
-        }}
-        onPointerUp={(e) => {
-          pointers.current.delete(e.pointerId)
-        }}
-        onPointerCancel={(e) => pointers.current.delete(e.pointerId)}
-      >
-        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})`, transformOrigin: 'center' }} role="img" aria-label="Plateau de combat">
-          <rect width={W} height={H} fill={skin.floor} />
-          {Array.from({ length: s.height }, (_, y) =>
-            Array.from({ length: s.width }, (_, x) => {
-              const t = tileAt(s, x, y)
-              const fill = t === '#' ? skin.wall : TILE_FILL[t]
-              const reachable = reach.has(`${x},${y}`)
-              const inAoe = aoe.some((p) => p.x === x && p.y === y)
-              const planned = !mode && myTurn && plan?.dest && plan.dest.x === x && plan.dest.y === y
-              return (
-                <g
-                  key={`${x},${y}`}
-                  onClick={() => {
-                    if (!gesture.current?.moved) void onCell(x, y)
-                  }}
-                  onPointerEnter={() => setHover({ x, y })}
-                >
-                  <rect x={x * CELL} y={y * CELL} width={CELL} height={CELL} fill={fill ?? 'transparent'} stroke={skin.grid} strokeWidth={1} />
-                  {t === 'o' && <rect x={x * CELL + 8} y={y * CELL + 8} width={CELL - 16} height={CELL - 16} fill="#8a6a40" rx={3} />}
-                  {(t === 'o' || t === 'c') && (
-                    <text x={x * CELL + CELL - 8} y={y * CELL + 12} fontSize={10} fill="#e2c48a">
-                      ◗
-                    </text>
-                  )}
-                  {t === 'h' && (
-                    <text x={x * CELL + 4} y={y * CELL + 12} fontSize={10} fill="#c9d49a">
-                      ▲
-                    </text>
-                  )}
-                  {t === '=' && <path d={`M${x * CELL + 8} ${y * CELL + 30} h8 v-8 h8 v-8 h8`} stroke="#bbb" fill="none" />}
-                  {reachable && <rect x={x * CELL + 2} y={y * CELL + 2} width={CELL - 4} height={CELL - 4} fill="rgba(134,182,111,0.28)" rx={4} pointerEvents="none" />}
-                  {planned && <rect x={x * CELL + 2} y={y * CELL + 2} width={CELL - 4} height={CELL - 4} fill="rgba(134,182,111,0.45)" stroke="#86b66f" strokeDasharray="4 3" rx={4} pointerEvents="none" />}
-                  {inAoe && <rect x={x * CELL} y={y * CELL} width={CELL} height={CELL} fill="rgba(212,98,79,0.35)" pointerEvents="none" />}
-                </g>
-              )
-            }),
-          )}
-          {s.combatants.map((c) => (
-            <Token
-              key={c.id}
-              c={c}
-              active={c.id === active.id}
-              selected={!!(myTurn && target && c.id === target.id)}
-              attackable={!!(myTurn && mode === 'attack' && c.side === 'ennemi' && alive(c))}
-              chance={myTurn && c.side === 'ennemi' && alive(c) && (mode === 'attack' || c.id === target?.id) && player.attacks[atkIdx] ? (mode === 'attack' ? hitChance(s, player, c, player.attacks[atkIdx]) : (bestOn(c)?.chance ?? null)) : null}
-              onClick={() => void onCell(c.x, c.y)}
-            />
-          ))}
-        </svg>
+      <div className="board-wrap">
+        <IsoBoard
+          s={s}
+          floor={skin.floor}
+          wall={skin.wall}
+          skin={settings.boardSkin === 'pierre' || settings.boardSkin === 'vide' ? 'dalles' : 'planches'}
+          reach={reach}
+          aoe={aoe}
+          planned={!mode && myTurn && plan?.dest ? plan.dest : null}
+          activeId={active.id}
+          selectedId={myTurn && target ? target.id : null}
+          chanceFor={(c) => (myTurn && c.side === 'ennemi' && (mode === 'attack' || c.id === target?.id) && player.attacks[atkIdx] ? (mode === 'attack' ? hitChance(s, player, c, player.attacks[atkIdx]) : (bestOn(c)?.chance ?? null)) : null)}
+          figureOf={figureOf}
+          onCell={(x, y) => void onCell(x, y)}
+          onHover={(x, y) => setHover({ x, y })}
+        />
         {recap.length > 0 && (
           <div className="cbt-recap" onClick={() => {
               waitFrom.current = null
@@ -794,44 +728,3 @@ export function intention(s: CombatState, e: Combatant): string {
       return 'attend'
   }
 }
-
-function Token({ c, active, selected, attackable, chance, onClick }: { c: Combatant; active: boolean; selected: boolean; attackable: boolean; chance: number | null; onClick: () => void }) {
-  if (c.fled) return null
-  const cx = c.x * CELL + CELL / 2
-  const cy = c.y * CELL + CELL / 2
-  const ring = c.side === 'ennemi' ? '#d4624f' : '#86b66f'
-  const icons = [c.conditions.includes('à terre') && '⤓', c.conditions.includes('empoisonné') && '☠', c.conditions.includes('enflammé') && '🔥', c.conditions.includes('caché') && '◌', c.conditions.includes('esquive') && '⛨', c.conditions.includes('en fuite') && '↯', c.surrendered && '🏳'].filter(Boolean)
-  return (
-    <g onClick={onClick} style={{ cursor: 'pointer' }} opacity={c.dead ? 0.5 : 1}>
-      {active && <circle cx={cx} cy={cy} r={CELL / 2 - 1} fill="none" stroke="#e2a54a" strokeWidth={3} />}
-      {selected && !active && <circle cx={cx} cy={cy} r={CELL / 2 + 1} fill="none" stroke="#e2a54a" strokeWidth={2} strokeDasharray="5 4" />}
-      <circle cx={cx} cy={cy} r={CELL / 2 - 5} fill={c.isPlayer ? '#3d2f1e' : '#221b14'} stroke={ring} strokeWidth={c.isPlayer ? 3.5 : 2.5} />
-      <text x={cx} y={cy + 4} textAnchor="middle" fontSize={12} fill="#f3e6cc" fontFamily="Cinzel, serif">
-        {c.initials}
-      </text>
-      {!c.dead && (
-        <>
-          <rect x={c.x * CELL + 5} y={c.y * CELL + CELL - 6} width={CELL - 10} height={4} fill="#000" rx={2} />
-          <rect x={c.x * CELL + 5} y={c.y * CELL + CELL - 6} width={((CELL - 10) * Math.max(0, c.hp)) / c.maxHp} height={4} fill={c.side === 'ennemi' ? '#d4624f' : '#86b66f'} rx={2} />
-        </>
-      )}
-      {c.dead && (
-        <path d={`M${cx - 10} ${cy - 10} L${cx + 10} ${cy + 10} M${cx + 10} ${cy - 10} L${cx - 10} ${cy + 10}`} stroke="#d4624f" strokeWidth={3} />
-      )}
-      {icons.length > 0 && (
-        <text x={c.x * CELL + CELL - 4} y={c.y * CELL + 10} textAnchor="end" fontSize={10}>
-          {icons.join('')}
-        </text>
-      )}
-      {(attackable || selected) && chance !== null && (
-        <g pointerEvents="none">
-          <rect x={cx - 17} y={c.y === 0 ? c.y * CELL + CELL : c.y * CELL - 15} width={34} height={14} rx={4} fill="#e2a54a" />
-          <text x={cx} y={c.y === 0 ? c.y * CELL + CELL + 11 : c.y * CELL - 4} textAnchor="middle" fontSize={11} fill="#120e0a" fontWeight="bold">
-            {Math.round(chance * 100)} %
-          </text>
-        </g>
-      )}
-    </g>
-  )
-}
-

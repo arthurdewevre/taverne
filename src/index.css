@@ -1152,3 +1152,20 @@ details summary {
   color: var(--accent);
   background: transparent;
 }
+
+/* Plateau isométrique */
+.combat .board-wrap {
+  background: radial-gradient(ellipse at 50% 45%, #2b3239, #141a1f 75%);
+}
+:root[data-theme='clair'] .combat .board-wrap {
+  background: radial-gradient(ellipse at 50% 45%, #d9cdb2, #b9a988 80%);
+}
+.iso-btn {
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 1.1em;
+  background: color-mix(in srgb, var(--panel) 85%, transparent);
+}

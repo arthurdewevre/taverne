@@ -44,6 +44,12 @@ export function sfxDice(): void {
   for (let i = 0; i < 7; i++) noiseBurst(i * 0.09 + Math.random() * 0.03, 0.05, 1800 + Math.random() * 1500, 0.35 - i * 0.03)
 }
 
+/** Choc du dé contre le tapis ou le bord de la piste (force de 0 à 1). */
+export function sfxClack(strength: number): void {
+  if (!enabled()) return
+  noiseBurst(0, 0.025 + strength * 0.03, 1400 + Math.random() * 1600, 0.06 + strength * 0.3)
+}
+
 export function sfxClick(): void {
   if (!enabled()) return
   noiseBurst(0, 0.03, 3000, 0.15)

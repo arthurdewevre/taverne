@@ -152,10 +152,16 @@ export const CheckSchema = z.object({
     z.object({
       type: z.enum(['mort_qui_parle', 'objet_absent', 'arme_differente', 'connaissance_impossible', 'nom_ou_apparence', 'lieu_incoherent', 'nombre_ennemis', 'degats_incoherents', 'langue_etrangere', 'resultat_modifie', 'action_du_joueur', 'autre']),
       detail: z.string(),
+      citation: z.string().describe('passage exact du texte contrôlé, copié mot pour mot'),
     }),
   ),
 })
 export type CheckOutput = z.infer<typeof CheckSchema>
+
+/** Correction ciblée : remplacements de passages exacts (au lieu d'une réécriture complète). */
+export const PatchSchema = z.object({
+  remplacements: z.array(z.object({ avant: z.string().describe('passage exact à remplacer'), apres: z.string().describe('passage corrigé') })),
+})
 
 export const SummarySchema = z.object({
   resume: z.string(),

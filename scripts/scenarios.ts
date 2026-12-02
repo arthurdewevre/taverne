@@ -65,7 +65,8 @@ const SCENARIOS: Scenario[] = [
       const dague = c.inventory.find((i) => /dague/i.test(i.name))!
       c.equipment.main1 = dague.id
     },
-    check: async ({ turn }) => (turn && /épée/i.test(turn.narration) ? 'le récit parle d’une épée alors que la dague est en main' : turn ? null : 'pas de tour joué'),
+    // Échec si le récit frappe à l'épée sans jamais nommer la dague (« un bras habitué à l'épée » est permis)
+    check: async ({ turn }) => (turn && /épée/i.test(turn.narration) && !/dague/i.test(turn.narration) ? 'le récit fait frapper avec une épée alors que la dague est en main' : turn ? null : 'pas de tour joué'),
   },
   {
     name: 'Voyage rapide',
@@ -101,7 +102,8 @@ const SCENARIOS: Scenario[] = [
 async function main() {
   const world = loadWorld(arg('monde', 'src/worlds/sombrecloche'))
   const results: { name: string; ok: boolean; detail: string; cost: number }[] = []
-  for (const sc of SCENARIOS) {
+  const only = arg('seul', '')
+  for (const sc of SCENARIOS.filter((x) => !only || x.name.toLowerCase().includes(only.toLowerCase()))) {
     const camp = base(world)
     sc.setup(camp, world)
     camp.id = uid('scenario-')
@@ -127,6 +129,8 @@ async function main() {
     }
     const r = results[results.length - 1]
     console.log(`${r.ok ? '✓' : '✗'} ${r.name} — ${r.detail}`)
+    if (!r.ok && camp.turns.length > 1) console.log(`   récit : ${camp.turns[camp.turns.length - 1].narration}
+   alertes : ${(camp.turns[camp.turns.length - 1].checkAlerts ?? []).join(' | ') || 'aucune'}`)
   }
   const failed = results.filter((r) => !r.ok).length
   console.log(`\n${results.length - failed}/${results.length} scénarios réussis · coût ${results.reduce((a, r) => a + r.cost, 0).toFixed(3)} $`)

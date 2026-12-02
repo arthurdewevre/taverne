@@ -44,9 +44,9 @@ Modèles par défaut (modifiables dans les Réglages) :
 | Arbitre (actions simples) | `claude-haiku-5-5` | rapide, très économique |
 | Résumés, contrôle de continuité, tactique ennemie, fin de combat | `claude-haiku-5-5` | appels fréquents et courts |
 
-Avec le monde Sombrecloche, environ 7 000 jetons de contexte fixe (résumé et index du monde) sont **mis en cache** et relus à 1/20 du prix. L'historique récent est aussi construit pour être relu depuis le cache entre deux résumés.
+Avec le monde Sombrecloche, environ 7 000 jetons de contexte fixe (résumé et index du monde) sont **mis en cache** et relus à 1/20 du prix. L'historique récent est découpé en un bloc par tour : à chaque tour, seul le nouveau bloc est écrit, les précédents sont relus depuis le cache.
 
-Ordre de grandeur, **à vérifier avec ta propre consommation** : **2 à 4 centimes de dollar par tour**, soit 2 à 4 $ pour 100 tours. Le coût de la campagne est affiché en haut de l'écran de partie, et le détail (jetons, cache) dans le menu ☰. Le mode développeur montre le coût de chaque tour.
+Mesuré sur des tours réels (`npm run cout-tour`) : **environ 0,025 $ par tour** en mode « Qualité » (récit par Sonnet), **environ 0,004 $ par tour** en mode « Économique » (récit par Haiku), soit 2,50 $ ou 0,40 $ pour 100 tours. Les deux boutons sont en haut de **Réglages › Modèles et coût**. Le coût de la campagne est affiché en haut de l'écran de partie, et le détail (jetons, cache) dans le menu ☰. Le mode développeur montre le coût de chaque tour.
 
 Pour réduire la facture : effort « Faible » (par défaut), longueur « Courte », tactique ennemie « Script local », ou désactiver la passe de contrôle de continuité. Le narrateur sur Opus (`claude-opus-5-5`) coûte environ deux fois plus.
 
@@ -127,7 +127,7 @@ Mondes fournis :
 3. Tu **lances le d20** en le faisant glisser. Avantage et désavantage, 20 et 1 naturels sont gérés.
 4. L'app **applique** les changements légaux (PV, objets, lieu, temps, attitudes, horloges…) et refuse les autres.
 5. Le **narrateur** raconte ce résultat figé, sans pouvoir le modifier, puis propose 3 suggestions : une prudente, une audacieuse, une inattendue.
-6. La **passe de contrôle** vérifie la continuité (morts qui parlent, objet absent, mauvaise arme, lieu incohérent, langue étrangère…) et fait réécrire le tour une fois si besoin.
+6. La **passe de contrôle** vérifie la continuité (morts qui parlent, objet absent, mauvaise arme, lieu incohérent, langue étrangère…). Une contradiction n'est retenue que si le contrôleur cite le passage exact ; seule la phrase fautive est alors corrigée, par le modèle économique (plus de réécriture complète automatique).
 
 Sous chaque tour : **Annuler**, **Éditer mon action**, **Régénérer**, **Corriger** (réécrit le tour en signalant l'erreur, sans relancer les dés) et **Signaler** une incohérence.
 
@@ -154,8 +154,9 @@ Active ensuite **Réglages › Musique d'ambiance automatique**. Sources possibl
 |---|---|---|
 | `npm run verifier` | vérification des types (app et scripts) + 29 tests unitaires du moteur (dés, règles, registre d'état, import du monde, combat) | gratuit |
 | `npm run monde:verifier -- <dossier>` | rapport d'import d'un monde | gratuit |
+| `npm run cout-tour -- --tours 5` | joue 5 tours et détaille le coût de chaque appel (arbitre, narrateur, contrôle) ; `--narrateur claude-haiku-5-5` pour comparer | 2 à 15 centimes |
 | `npm run scenarios` | 6 scénarios de cohérence : PNJ mort qu'on interroge, objet absent, changement d'arme, voyage rapide, PNJ qui cache un secret, échec critique | moins de 0,30 $ |
-| `npm run joueur-test -- --tours 50 --profils prudent,bourrin,bavard,voleur` | joue automatiquement et produit `reports/rapport-<date>.md` : contradictions, taux de réussite des jets, répétitions, refus, coût, comparaison avec le rapport précédent | 2 à 4 centimes par tour |
+| `npm run joueur-test -- --tours 50 --profils prudent,bourrin,bavard,voleur` | joue automatiquement et produit `reports/rapport-<date>.md` : contradictions, taux de réussite des jets, répétitions, refus, coût, comparaison avec le rapport précédent | 0,4 à 2,5 centimes par tour |
 
 Les deux derniers ont besoin de ta clé, au choix :
 

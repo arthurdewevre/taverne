@@ -5,7 +5,7 @@
 import type { Attack, Character, Spell } from '../types'
 import type { CombatSetup } from '../schemas'
 import type { CombatLogEntry, CombatState, Combatant, Personality, Tile } from './types'
-import { d20, rollD20, rollExpr, uid, isValidDiceExpr } from '../dice'
+import { averageExpr, d20, rollD20, rollExpr, uid, isValidDiceExpr } from '../dice'
 import { abilityMod, equippedWeapons, skillModifier, weaponAbility, weaponSkill } from '../rules'
 import { currentAC } from '../state'
 import { initials } from '../content'
@@ -141,6 +141,7 @@ export function setupCombat(setup: CombatSetup, ch: Character, party: Combatant[
     c.hp = c.maxHp
     place(c, cs.x, cs.y)
   })
+  balanceEncounter(s)
   // Le chef : l'ennemi de plus haut niveau (sa chute peut briser le moral)
   const enemies = s.combatants.filter((c) => c.side === 'ennemi')
   s.leaderId = enemies.sort((a, b) => b.level - a.level || b.maxHp - a.maxHp)[0]?.id
@@ -149,6 +150,102 @@ export function setupCombat(setup: CombatSetup, ch: Character, party: Combatant[
   log(s, `Initiative : ${s.order.map((id) => `${get(s, id)!.name} (${get(s, id)!.initiative})`).join(', ')}`, 'info')
   startTurn(s)
   return s
+}
+
+// ---------------------------------------------------------------------------
+// Équilibrage des rencontres
+// ---------------------------------------------------------------------------
+
+/** Probabilité de toucher (20 naturel toujours, 1 naturel jamais). */
+function hitProb(bonus: number, ac: number): number {
+  return Math.max(0.05, Math.min(0.95, (21 - (ac - bonus)) / 20))
+}
+
+/** Dégâts moyens par round du meilleur coup d'un combattant contre une CA. */
+export function damagePerRound(c: Combatant, ac: number): number {
+  return Math.max(0, ...c.attacks.map((a) => hitProb(a.bonus, ac) * Math.max(1, averageExpr(a.damage))))
+}
+
+/**
+ * Dégâts que le camp du joueur devrait encaisser avant d'abattre tous les
+ * ennemis (estimation : le joueur et ses alliés éliminent d'abord les ennemis
+ * les plus dangereux par PV, tous les ennemis vivants frappent à chaque round).
+ */
+export function expectedDamageTaken(s: CombatState): { taken: number; pool: number } {
+  const party = s.combatants.filter((c) => c.side !== 'ennemi' && alive(c))
+  const foes = s.combatants.filter((c) => c.side === 'ennemi' && alive(c))
+  if (!foes.length || !party.length) return { taken: 0, pool: 1 }
+  const avgAc = foes.reduce((a, c) => a + c.ac, 0) / foes.length
+  const partyAc = party.reduce((a, c) => a + c.ac, 0) / party.length
+  const out = Math.max(0.5, party.reduce((a, c) => a + damagePerRound(c, avgAc), 0))
+  const threats = foes.map((c) => ({ hp: c.hp, dpr: damagePerRound(c, partyAc) })).sort((a, b) => b.dpr / b.hp - a.dpr / a.hp)
+  let incoming = threats.reduce((a, t) => a + t.dpr, 0)
+  let taken = 0
+  for (const t of threats) {
+    taken += incoming * (t.hp / out)
+    incoming -= t.dpr
+  }
+  return { taken, pool: party.reduce((a, c) => a + c.hp, 0) }
+}
+
+/** Diminue d'un cran une expression de dégâts (bonus, puis taille du dé, puis nombre de dés). */
+export function weakenDamage(expr: string): string {
+  const m = /^(\d*)d(\d+)(?:\s*\+\s*(\d+))?$/.exec(expr.replace(/\s+/g, ''))
+  if (!m) return expr
+  const n = m[1] ? parseInt(m[1], 10) : 1
+  const sides = parseInt(m[2], 10)
+  const bonus = m[3] ? parseInt(m[3], 10) : 0
+  const fmt = (n2: number, s2: number, b2: number) => `${n2}d${s2}${b2 > 0 ? `+${b2}` : ''}`
+  if (bonus > 0) return fmt(n, sides, bonus - 1)
+  const smaller: Record<number, number> = { 12: 10, 10: 8, 8: 6, 6: 4 }
+  if (smaller[sides]) return fmt(n, smaller[sides], 0)
+  if (n > 1) return fmt(n - 1, sides, 0)
+  return expr
+}
+
+/**
+ * Rend la rencontre jouable : un combat « normal » doit coûter au plus ~30 % des
+ * PV du camp du joueur (calibré par simulation : 80 à 95 % de victoires). L'arbitre choisit les adversaires dans la bible ; l'app
+ * ajuste leurs chiffres (bonus, CA, PV, dégâts) et, en dernier recours, renvoie
+ * les moins utiles quand ils sont trop nombreux.
+ */
+export function balanceEncounter(s: CombatState, target = 0.3): void {
+  const player = s.combatants.find((c) => c.isPlayer)
+  if (!player) return
+  const L = Math.max(1, player.level)
+  const foes = () => s.combatants.filter((c) => c.side === 'ennemi')
+  // Plafonds liés au niveau du personnage
+  for (const e of foes()) {
+    e.ac = Math.min(e.ac, 12 + Math.ceil(L / 2))
+    for (const a of e.attacks) a.bonus = Math.min(a.bonus, 3 + Math.ceil(L / 2))
+  }
+  for (let guard = 0; guard < 60; guard++) {
+    const { taken, pool } = expectedDamageTaken(s)
+    if (taken <= target * pool) return
+    const list = foes()
+    const partyAc = player.ac
+    const worst = [...list].sort((a, b) => damagePerRound(b, partyAc) * b.hp - damagePerRound(a, partyAc) * a.hp)[0]
+    if (!worst) return
+    // Écrasant (plus de 1,5 fois les PV du groupe) : le moins menaçant (jamais le dernier) quitte la scène
+    if (taken > 1.5 * pool && list.length > 1) {
+      const weakest = [...list].sort((a, b) => damagePerRound(a, partyAc) * a.hp - damagePerRound(b, partyAc) * b.hp)[0]
+      s.combatants = s.combatants.filter((c) => c !== weakest)
+      s.order = s.order.filter((id) => id !== weakest.id)
+      s.active = Math.min(s.active, Math.max(0, s.order.length - 1))
+      continue
+    }
+    const best = [...worst.attacks].sort((a, b) => averageExpr(b.damage) - averageExpr(a.damage))[0]
+    const minHp = 3 * worst.level
+    if (worst.hp > minHp && guard % 2 === 0) {
+      worst.hp = worst.maxHp = Math.max(minHp, Math.round(worst.hp * 0.85))
+    } else if (best && best.bonus > 1 + Math.floor(L / 3)) {
+      best.bonus -= 1
+    } else if (best && weakenDamage(best.damage) !== best.damage) {
+      best.damage = weakenDamage(best.damage)
+    } else if (worst.hp > 3) {
+      worst.hp = worst.maxHp = Math.max(3, Math.round(worst.hp * 0.85))
+    } else return
+  }
 }
 
 export function rollInitiative(s: CombatState): void {

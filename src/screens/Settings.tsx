@@ -102,10 +102,21 @@ export function Settings() {
 
       <section className="card col" style={{ marginBottom: 14 }}>
         <h2>Modèles et coût</h2>
+        <div className="row" style={{ flexWrap: 'wrap' }}>
+          <button className={`btn small ${/sonnet/.test(s.narratorModel) ? 'on' : ''}`} onClick={() => setSettings({ narratorModel: 'claude-sonnet-5-5', arbiterModel: 'claude-haiku-5-5', cheapModel: 'claude-haiku-5-5', strongArbiter: false })}>
+            Qualité · ≈ 0,025 $ / tour
+          </button>
+          <button className={`btn small ${/haiku/.test(s.narratorModel) ? 'on' : ''}`} onClick={() => setSettings({ narratorModel: 'claude-haiku-5-5', arbiterModel: 'claude-haiku-5-5', cheapModel: 'claude-haiku-5-5', strongArbiter: false })}>
+            Économique · ≈ 0,004 $ / tour
+          </button>
+        </div>
+        <p className="small muted" style={{ margin: 0 }}>
+          Mesuré sur des tours réels. « Économique » confie aussi le récit à Haiku : six fois moins cher, style un peu plus simple.
+        </p>
         {modelSelect('narratorModel', 'Narrateur (récit, moments forts du combat)')}
         {modelSelect('arbiterModel', 'Arbitre (actions simples)')}
         {modelSelect('cheapModel', 'Modèle économique (résumés, contrôle, tours ennemis)')}
-        {toggle('strongArbiter', 'Arbitre renforcé', 'Les actions libres complexes sont arbitrées par le modèle du narrateur.')}
+        {toggle('strongArbiter', 'Arbitre renforcé', 'Les actions longues en pleine tension sont arbitrées par le modèle du narrateur (plus cher).')}
         <label className="field">
           Effort de réflexion du narrateur
           <select value={s.effort} onChange={(e) => set('effort', e.target.value as S['effort'])}>
@@ -122,7 +133,7 @@ export function Settings() {
           </select>
         </label>
         {toggle('fallbacks', 'Repli automatique en cas de refus', 'Si le modèle refuse une scène, l’API la relance sur un modèle de repli (Sonnet et Opus).')}
-        {toggle('continuityCheck', 'Passe de contrôle de continuité', 'Un appel économique vérifie chaque tour ; réécriture si contradiction.')}
+        {toggle('continuityCheck', 'Passe de contrôle de continuité', 'Un appel économique vérifie chaque tour et corrige seulement la phrase fautive (pas de réécriture complète).')}
       </section>
 
       <section className="card col" style={{ marginBottom: 14 }}>

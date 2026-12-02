@@ -38,13 +38,15 @@ export interface Settings {
   syncUrl: string
   syncToken: string
   thresholdsBlocking: boolean
+  /** Version des réglages enregistrés (migrations de valeurs par défaut). */
+  settingsVersion?: number
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   narratorModel: DEFAULT_MODELS.narrator,
   arbiterModel: DEFAULT_MODELS.arbiter,
   cheapModel: DEFAULT_MODELS.cheap,
-  strongArbiter: true,
+  strongArbiter: false,
   effort: 'low',
   fallbacks: true,
   cacheTtl: '5m',
@@ -75,6 +77,7 @@ export const DEFAULT_SETTINGS: Settings = {
 }
 
 const SETTINGS_KEY = 'taverne.settings'
+const SETTINGS_VERSION = 2
 const KEY_KEY = 'taverne.apiKey'
 
 function safeGet(k: string): string | null {
@@ -96,7 +99,12 @@ function safeSet(k: string, v: string | null): void {
 export function loadSettings(): Settings {
   try {
     const raw = safeGet(SETTINGS_KEY)
-    return raw ? { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<Settings>) } : { ...DEFAULT_SETTINGS }
+    if (!raw) return { ...DEFAULT_SETTINGS, settingsVersion: SETTINGS_VERSION }
+    const s = { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<Settings>) }
+    // v2 : l'arbitre renforcé (Sonnet pour les actions longues) coûtait cher pour peu de gain.
+    if ((s.settingsVersion ?? 1) < 2) s.strongArbiter = false
+    s.settingsVersion = SETTINGS_VERSION
+    return s
   } catch {
     return { ...DEFAULT_SETTINGS }
   }

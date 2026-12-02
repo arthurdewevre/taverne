@@ -103,18 +103,24 @@ export interface ContextOptions {
   extraIds?: string[]
 }
 
-/**
- * Partie « stable » : résumé + tours bruts depuis le dernier résumé (et les 4 précédents).
- * Entre deux résumés (tous les ~10 tours), ce bloc ne fait que s'allonger d'un tour :
- * le préfixe de la requête précédente est donc relu depuis le cache de prompt.
- */
+/** Historique d'un seul tenant (résumé + tours récents), pour les usages hors cache. */
 export function historyBlock(camp: Campaign): string {
+  return historyBlocks(camp).join('\n\n')
+}
+
+/**
+ * Historique découpé en blocs : le résumé (stable entre deux résumés, tous les
+ * ~10 tours), puis un bloc par tour depuis le dernier résumé (et les 4
+ * précédents). Chaque nouveau tour ne fait qu'ajouter un bloc : le préfixe
+ * déjà envoyé est relu depuis le cache de l'API au lieu d'être réécrit.
+ */
+export function historyBlocks(camp: Campaign): string[] {
   const from = Math.max(0, (camp.state.summarizedAt ?? 0) - 4)
   const turns = camp.turns.filter((t) => t.n > from).slice(-24)
-  const parts = [`RÉSUMÉ DE LA CAMPAGNE JUSQU'ICI :\n${camp.state.summary || '(début de la campagne)'}`]
-  if (camp.state.timeline.length) parts.push(`CHRONOLOGIE :\n${camp.state.timeline.slice(-15).map((x) => `- Jour ${x.day}, ${x.hour} h (tour ${x.turn}) : ${x.text}`).join('\n')}`)
-  parts.push(`DERNIERS TOURS :\n${turns.map((t) => turnTranscript(t, true)).join('\n\n') || '(aucun)'}`)
-  return parts.join('\n\n')
+  const head = [`RÉSUMÉ DE LA CAMPAGNE JUSQU'ICI :\n${camp.state.summary || '(début de la campagne)'}`]
+  if (camp.state.timeline.length) head.push(`CHRONOLOGIE :\n${camp.state.timeline.slice(-15).map((x) => `- Jour ${x.day}, ${x.hour} h (tour ${x.turn}) : ${x.text}`).join('\n')}`)
+  head.push(turns.length ? 'DERNIERS TOURS :' : 'DERNIERS TOURS : (aucun)')
+  return [head.join('\n\n'), ...turns.map((t) => turnTranscript(t, true))]
 }
 
 /** Partie dynamique : état courant, fiches pertinentes, souvenirs, contraintes. */
@@ -150,8 +156,8 @@ export function dynamicContext(camp: Campaign, world: WorldBible, revealed: Set<
   const seen = new Set<string>()
   const extraText = extra
     .filter((e) => (seen.has(e.id) ? false : (seen.add(e.id), true)))
-    .slice(0, 6)
-    .map((e) => entryToText(e, full ? e.fields : publicFields(e, revealed), 900))
+    .slice(0, full ? 6 : 4)
+    .map((e) => entryToText(e, full ? e.fields : publicFields(e, revealed), full ? 900 : 600))
   if (extraText.length) out.push(`FICHES DE LA BIBLE PERTINENTES :\n${extraText.join('\n\n')}`)
 
   // Secrets : l'arbitre les connaît (pour juger des conditions de révélation), pas le narrateur.
@@ -165,7 +171,7 @@ export function dynamicContext(camp: Campaign, world: WorldBible, revealed: Set<
   const quests = s.quests.filter((q) => q.status === 'active')
   if (quests.length) out.push(`QUÊTES ACTIVES :\n${quests.map((q) => `- [${q.id}] ${q.name} : ${q.objective}`).join('\n')}`)
   const clocks = s.clocks.filter((k) => !k.done)
-  if (clocks.length) out.push(`HORLOGES (identifiants pour l'opération horloge) :\n${clocks.map((k) => `- [${k.id}] ${k.name} (${k.kind}) ${k.filled}/${k.segments}${k.steps?.[k.filled] ? ` — prochaine étape : ${k.steps[k.filled]}` : ''}`).join('\n')}`)
+  if (clocks.length && full) out.push(`HORLOGES (identifiants pour l'opération horloge) :\n${clocks.map((k) => `- [${k.id}] ${k.name} (${k.kind}) ${k.filled}/${k.segments}${k.steps?.[k.filled] ? ` — prochaine étape : ${k.steps[k.filled]}` : ''}`).join('\n')}`)
   const doneThreats = s.clocks.filter((k) => k.done && k.kind === 'menace')
   if (doneThreats.length) out.push(`MENACES ACCOMPLIES (leurs effets sont réels) : ${doneThreats.map((k) => `${k.name} → ${k.outcome}`).join(' ; ')}`)
 

@@ -173,7 +173,10 @@ Vérifie :
 - langue_etrangere : des mots dans une autre langue que le français (hors noms propres de la bible) ;
 - resultat_modifie : la réussite ou l'échec décidé n'est pas respecté ;
 - action_du_joueur : le texte fait agir, parler ou penser le personnage du joueur au-delà de son action.
-Sois strict mais n'invente pas de problème : les détails mineurs et figurants anonymes sont permis.`
+Ne signale QUE des contradictions certaines avec le registre ou le résultat figé. En cas de doute, ne signale rien. Sont permis : détails mineurs, figurants anonymes, métaphores, évocation d'un PNJ absent ou mort sans qu'il parle ni agisse, souvenirs.
+Pour chaque contradiction, « citation » reprend MOT POUR MOT le passage fautif du texte (une phrase au plus).`
+
+export const PATCH_SYSTEM = `Tu corriges une narration de jeu de rôle en changeant le MOINS de mots possible. On te donne le texte, le registre d'état (vérité) et les contradictions relevées avec leur citation. Pour chacune, renvoie un remplacement : « avant » = le passage exact du texte (copié mot pour mot), « apres » = le même passage corrigé, dans le même style et la même langue. Ne touche à rien d'autre. Si une correction exige de réécrire plus de deux phrases, ne renvoie rien pour elle.`
 
 export const SUMMARY_SYSTEM = `Tu es l'archiviste d'une campagne de jeu de rôle. À partir du résumé existant et des tours récents, produis :
 - « resume » : le nouveau résumé cumulatif de toute la campagne, factuel, en français, 15 à 25 phrases maximum, sans perdre les faits importants de l'ancien résumé (lieux visités, alliés, ennemis, promesses, dettes, objets clés, quêtes, morts).

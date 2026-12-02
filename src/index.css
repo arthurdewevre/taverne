@@ -705,10 +705,13 @@ details summary {
   touch-action: none;
 }
 .dice-canvas {
-  width: 220px;
-  height: 220px;
+  width: 100%;
+  max-width: 520px;
+  height: 250px;
   cursor: grab;
-  border-radius: 50%;
+  border-radius: 16px;
+  touch-action: none;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 .dice-result {
   font-family: var(--font-title);

@@ -40,8 +40,6 @@ export function RollPanel({ pending, action, roll, onResolved, onCancel }: Props
               onThrow={() => {
                 const r = roll()
                 setResult(r)
-                sfxDice()
-                vibrate([20, 40, 20, 40, 30])
                 return r.natural
               }}
               onDone={() => {
@@ -64,7 +62,7 @@ export function RollPanel({ pending, action, roll, onResolved, onCancel }: Props
               Lancer le d20
             </button>
           )}
-          {!result && settings.dice3d && !settings.autoRoll && <div className="muted caps">Glissez pour lancer</div>}
+          {!result && settings.dice3d && !settings.autoRoll && <div className="muted caps">Lancez le dé d'un geste sur la piste</div>}
           {result && shown && (
             <ResultView
               r={result}

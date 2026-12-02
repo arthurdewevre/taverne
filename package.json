@@ -11,6 +11,7 @@
     "verifier": "tsc -p tsconfig.app.json --noEmit && tsc -p tsconfig.scripts.json --noEmit && vitest run",
     "monde:verifier": "tsx scripts/check-world.ts",
     "joueur-test": "tsx scripts/test-player.ts",
+    "cout-tour": "tsx scripts/cout-tour.ts",
     "scenarios": "tsx scripts/scenarios.ts",
     "icones": "node scripts/make-icons.mjs",
     "lint": "oxlint"

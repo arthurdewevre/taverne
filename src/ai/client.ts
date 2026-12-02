@@ -59,6 +59,9 @@ export interface Usage {
   usd: number
 }
 
+/** Observateur facultatif de chaque appel (mesure des coûts dans les scripts et le mode développeur). */
+export const usageProbe: { on?: (model: string, u: Usage, raw: Anthropic.Beta.BetaUsage | undefined) => void } = {}
+
 export function usageCost(model: string, u: Anthropic.Beta.BetaUsage | undefined, ttl: '5m' | '1h' = '5m'): Usage {
   const p = PRICING[model] ?? PRICING['claude-sonnet-5-5']
   const input = u?.input_tokens ?? 0
@@ -67,7 +70,9 @@ export function usageCost(model: string, u: Anthropic.Beta.BetaUsage | undefined
   const cacheWrite = u?.cache_creation_input_tokens ?? 0
   const writeMult = ttl === '1h' ? 2 : 1.25
   const usd = (input * p.input + output * p.output + cacheRead * p.cacheRead + cacheWrite * p.input * writeMult) / 1e6
-  return { input, output, cacheRead, cacheWrite, usd }
+  const res = { input, output, cacheRead, cacheWrite, usd }
+  usageProbe.on?.(model, res, u)
+  return res
 }
 
 export function addUsage(a: Usage, b: Usage): Usage {

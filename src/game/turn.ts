@@ -4,21 +4,21 @@
  *   2. l'ARBITRE (JSON strict) décide du jet, de la difficulté et des conséquences ;
  *   3. l'app lance les dés et applique les changements légaux ;
  *   4. le NARRATEUR raconte le résultat figé (streaming) et renvoie fin_de_tour ;
- *   5. la PASSE DE CONTRÔLE vérifie la continuité ; réécriture unique si besoin.
+ *   5. la PASSE DE CONTRÔLE vérifie la continuité ; correction ciblée du passage fautif si besoin.
  *
  * Ce module ne dépend pas de React : il manipule une Campaign et des callbacks.
  */
 import type Anthropic from '@anthropic-ai/sdk'
 import type { AiConfig, BetaMessageParam, BetaTextBlockParam, Usage } from '../ai/client'
 import { addUsage, cachedText, callJSON, callStream, toolSchema, ZERO_USAGE } from '../ai/client'
-import { arbiterSystem, CHECK_SYSTEM, DIRECTOR_SYSTEM, narratorSystem, PREVIOUSLY_SYSTEM, SUMMARY_SYSTEM } from '../ai/prompts'
+import { arbiterSystem, CHECK_SYSTEM, DIRECTOR_SYSTEM, narratorSystem, PATCH_SYSTEM, PREVIOUSLY_SYSTEM, SUMMARY_SYSTEM } from '../ai/prompts'
 import type { ArbiterOutput, Change, TurnEnd } from '../engine/schemas'
-import { ArbiterSchema, CheckSchema, DirectorSchema, PreviouslySchema, SummarySchema, TurnEndSchema } from '../engine/schemas'
+import { ArbiterSchema, CheckSchema, DirectorSchema, PatchSchema, PreviouslySchema, SummarySchema, TurnEndSchema } from '../engine/schemas'
 import type { Campaign, Memory, RollResult, Suggestion, SystemEvent, Turn, WorldBible } from '../engine/types'
 import { chance, DC_TABLE, findSkill, resultLabel, skillCheck, skillModifier, SKILL_NAMES, normalize } from '../engine/rules'
 import { advanceTime, applyChanges, trainAfterRoll, turnXp } from '../engine/state'
 import type { ApplyContext } from '../engine/state'
-import { dynamicContext, historyBlock, keywords, presentNpcs } from '../engine/context'
+import { dynamicContext, historyBlocks, keywords, presentNpcs } from '../engine/context'
 import { revealedSet, saveRevealed, snapshot, zoneFor } from '../engine/campaign'
 import { entryToText, worldIndex, worldSummary } from '../engine/world'
 import { uid } from '../engine/dice'
@@ -69,15 +69,16 @@ function systemBlocks(deps: GameDeps, role: 'arbitre' | 'narrateur'): BetaTextBl
   return [{ type: 'text', text: head }, cachedText(worldBlock(deps.world), ttl)]
 }
 
-/** Messages : historique (bloc mis en cache) puis contexte dynamique et consigne du tour. */
+/**
+ * Messages : historique (un bloc par tour, point de cache sur le dernier) puis
+ * contexte dynamique et consigne du tour. D'un tour à l'autre, seul le bloc du
+ * nouveau tour est écrit en cache : les précédents sont relus (10 fois moins cher).
+ */
 function turnMessages(deps: GameDeps, dynamic: string, instruction: string, excludeLast = false): BetaMessageParam[] {
   const camp = excludeLast ? { ...deps.camp, turns: deps.camp.turns.slice(0, -1) } : deps.camp
-  return [
-    {
-      role: 'user',
-      content: [cachedText(historyBlock(camp), deps.cfg.cacheTtl), { type: 'text', text: `${dynamic}\n\n${instruction}` }],
-    },
-  ]
+  const blocks = historyBlocks(camp)
+  const history: BetaTextBlockParam[] = blocks.map((text, i) => (i === blocks.length - 1 ? cachedText(text, deps.cfg.cacheTtl) : { type: 'text', text }))
+  return [{ role: 'user', content: [...history, { type: 'text', text: `${dynamic}\n\n${instruction}` }] }]
 }
 
 function addCost(camp: Campaign, u: Usage): void {
@@ -97,7 +98,8 @@ function applyCtx(deps: GameDeps): ApplyContext {
 // ---------------------------------------------------------------------------
 
 function isComplex(action: string, kind: Turn['actionKind'], deps: GameDeps): boolean {
-  return kind === 'libre' && (action.length > 60 || deps.camp.state.tension >= 7)
+  // Rare exprès : l'arbitre économique suffit dans la grande majorité des cas.
+  return kind === 'libre' && action.length > 140 && deps.camp.state.tension >= 7
 }
 
 export async function prepareTurn(deps: GameDeps, action: string, actionKind: Turn['actionKind'], suggestedSkill?: string | null): Promise<Prepared> {
@@ -269,21 +271,66 @@ export async function narrate(deps: GameDeps, resolution: string, opts: { exclud
 // 5. Passe de contrôle de continuité
 // ---------------------------------------------------------------------------
 
-export async function continuityCheck(deps: GameDeps, text: string, resolution: string): Promise<{ problems: string[]; usage: Usage; raw: unknown }> {
-  const { camp, cfg } = deps
-  const st = camp.state
+function registryText(deps: GameDeps): string {
+  const st = deps.camp.state
   const dead = Object.values(st.npcs).filter((n) => n.status === 'mort' || n.status === 'parti').map((n) => `${n.name} (${n.status})`)
   const present = presentNpcs(st).map((n) => `${n.name} [${n.attitude}]`)
-  const registry = `REGISTRE D'ÉTAT :\n- Personnage : ${st.character.name}, PV ${st.character.hp}/${st.character.maxHp}\n- Armes équipées et inventaire : ${st.character.inventory.map((i) => i.name).join(', ')}\n- Lieu : ${st.locationName}, jour ${st.time.day} ${st.time.hour} h\n- PNJ présents : ${present.join(', ') || 'aucun'}\n- Morts ou partis : ${dead.join(', ') || 'aucun'}\n- PNJ connus : ${Object.values(st.npcs).map((n) => n.name).join(', ')}`
+  return `REGISTRE D'ÉTAT :\n- Personnage : ${st.character.name}, PV ${st.character.hp}/${st.character.maxHp}\n- Armes équipées et inventaire : ${st.character.inventory.map((i) => i.name).join(', ')}\n- Lieu : ${st.locationName}, jour ${st.time.day} ${st.time.hour} h\n- PNJ présents : ${present.join(', ') || 'aucun'}\n- Morts ou partis : ${dead.join(', ') || 'aucun'}\n- PNJ connus : ${Object.values(st.npcs).map((n) => n.name).join(', ')}`
+}
+
+/** Comparaison tolérante (espaces, apostrophes et guillemets typographiques). */
+function loose(s: string): string {
+  return s.replace(/[’']/g, "'").replace(/[«»"“”]/g, '"').replace(/\s+/g, ' ').trim().toLowerCase()
+}
+
+/** Contradictions qui justifient une correction automatique ; les autres sont seulement signalées. */
+const SERIOUS = new Set(['mort_qui_parle', 'objet_absent', 'arme_differente', 'connaissance_impossible', 'lieu_incoherent', 'nombre_ennemis', 'degats_incoherents', 'resultat_modifie', 'langue_etrangere', 'nom_ou_apparence'])
+
+export interface CheckProblem {
+  type: string
+  detail: string
+  citation: string
+}
+
+export async function continuityCheck(deps: GameDeps, text: string, resolution: string): Promise<{ problems: string[]; found: CheckProblem[]; usage: Usage; raw: unknown }> {
+  const { camp, cfg } = deps
   const { data, usage } = await callJSON(cfg, CheckSchema, {
     model: cfg.cheapModel,
     system: [{ type: 'text', text: CHECK_SYSTEM }],
-    messages: [{ role: 'user', content: `${registry}\n\n${resolution}\n\nTEXTE À CONTRÔLER :\n${text}` }],
+    messages: [{ role: 'user', content: `${registryText(deps)}\n\n${resolution}\n\nTEXTE À CONTRÔLER :\n${text}` }],
     maxTokens: 2000,
     signal: deps.signal,
   })
   addCost(camp, usage)
-  return { problems: data.contradictions.map((c) => `${c.type} : ${c.detail}`), usage, raw: data }
+  // Une contradiction dont la citation n'existe pas dans le texte est une fausse alerte.
+  const body = loose(text)
+  const found = data.contradictions.filter((c) => c.citation.trim().length > 3 && body.includes(loose(c.citation)))
+  return { problems: found.map((c) => `${c.type} : ${c.detail}`), found, usage, raw: data }
+}
+
+/**
+ * Corrige seulement les passages fautifs (modèle économique), au lieu de faire
+ * réécrire tout le tour par le narrateur. Renvoie le texte corrigé, ou null.
+ */
+export async function patchNarration(deps: GameDeps, text: string, problems: CheckProblem[]): Promise<{ text: string | null; usage: Usage }> {
+  const { data, usage } = await callJSON(deps.cfg, PatchSchema, {
+    model: deps.cfg.cheapModel,
+    system: [{ type: 'text', text: PATCH_SYSTEM }],
+    messages: [{ role: 'user', content: `${registryText(deps)}\n\nCONTRADICTIONS :\n${problems.map((p) => `- ${p.type} : ${p.detail}\n  citation : « ${p.citation} »`).join('\n')}\n\nTEXTE :\n${text}` }],
+    maxTokens: 1500,
+    signal: deps.signal,
+  })
+  addCost(deps.camp, usage)
+  let out = text
+  let changed = false
+  for (const r of data.remplacements) {
+    if (!r.avant.trim() || r.avant === r.apres) continue
+    if (out.includes(r.avant)) {
+      out = out.replace(r.avant, r.apres)
+      changed = true
+    }
+  }
+  return { text: changed ? out : null, usage }
 }
 
 // ---------------------------------------------------------------------------
@@ -323,11 +370,17 @@ export async function resolveTurn(deps: GameDeps, prep: Extract<Prepared, { kind
       usage = addUsage(usage, chk.usage)
       checkRaw = chk.raw
       alerts = chk.problems
-      if (chk.problems.length) {
-        for (const p of chk.problems) camp.alerts.push({ turn: camp.turnCount + 1, text: p, at: Date.now() })
-        const fixed = await narrate(deps, resolution, { correction: chk.problems.join(' ; '), phase: 'Correction de la continuité…' })
-        usage = addUsage(usage, fixed.usage)
-        nar = fixed
+      for (const p of chk.problems) camp.alerts.push({ turn: camp.turnCount + 1, text: p, at: Date.now() })
+      const serious = chk.found.filter((p) => SERIOUS.has(p.type))
+      if (serious.length) {
+        // Correction ciblée et économique ; la réécriture complète reste manuelle (bouton Corriger).
+        deps.onPhase?.('Correction d’un détail…')
+        const fix = await patchNarration(deps, nar.text, serious)
+        usage = addUsage(usage, fix.usage)
+        if (fix.text) {
+          nar = { ...nar, text: fix.text }
+          deps.onText?.(fix.text)
+        }
       }
     } catch {
       /* le contrôle est un filet de sécurité : son échec ne bloque pas le tour */

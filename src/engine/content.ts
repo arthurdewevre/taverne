@@ -3,7 +3,7 @@
  * Les mondes peuvent ajouter leurs propres objets (bible), mais ces classes
  * garantissent qu'un personnage est toujours jouable.
  */
-import type { Abilities, Ability, Character, Item, Spell } from './types'
+import type { Abilities, Ability, Attack, Character, CompanionRole, CompanionSpec, Item, NpcState, Spell } from './types'
 import { abilityMod, armorClass } from './rules'
 import { die, uid } from './dice'
 
@@ -176,6 +176,57 @@ export interface CharacterDraft {
   background: string
   abilities: Abilities
   portrait?: string
+  companion?: CompanionSpec
+}
+
+// ---------------------------------------------------------------------------
+// Compagnon de départ
+// ---------------------------------------------------------------------------
+
+export const COMPANION_ROLES: Record<CompanionRole, { label: string; kind: 'humain' | 'animal'; hint: string; hp: number; perLevel: number; ac: number; attacks: Attack[] }> = {
+  combattant: { label: 'Combattant', kind: 'humain', hint: 'au contact, encaisse les coups', hp: 12, perLevel: 5, ac: 15, attacks: [{ name: 'Épée', bonus: 0, damage: '1d8+2', range: 1 }] },
+  tireur: { label: 'Tireur', kind: 'humain', hint: 'arc ou arbalète, reste à distance', hp: 10, perLevel: 4, ac: 13, attacks: [{ name: 'Arc court', bonus: 0, damage: '1d6+2', range: 12 }, { name: 'Dague', bonus: 0, damage: '1d4+1', range: 1 }] },
+  eclaireur: { label: 'Éclaireur', kind: 'humain', hint: 'agile, rapière, sens aiguisés', hp: 10, perLevel: 4, ac: 14, attacks: [{ name: 'Rapière', bonus: 0, damage: '1d6+3', range: 1 }] },
+  bete: { label: 'Bête agile', kind: 'animal', hint: 'chien, loup, lynx… rapide et mordant', hp: 11, perLevel: 5, ac: 13, attacks: [{ name: 'Morsure', bonus: 0, damage: '1d6+2', range: 1 }] },
+  bete_lourde: { label: 'Bête massive', kind: 'animal', hint: 'ours, sanglier… lent mais robuste', hp: 15, perLevel: 6, ac: 12, attacks: [{ name: 'Griffes', bonus: 0, damage: '1d8+2', range: 1 }] },
+}
+
+/** Chiffres d'un compagnon de départ au niveau donné (un peu en dessous du personnage). */
+export function companionStats(role: CompanionRole, level: number): { maxHp: number; ac: number; attacks: Attack[] } {
+  const r = COMPANION_ROLES[role] ?? COMPANION_ROLES.combattant
+  const L = Math.max(1, level)
+  return { maxHp: r.hp + r.perLevel * (L - 1), ac: r.ac + Math.floor((L - 1) / 4), attacks: r.attacks.map((a) => ({ ...a, bonus: 3 + Math.floor(L / 2) })) }
+}
+
+export function companionId(spec: CompanionSpec): string {
+  const slug = spec.name.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+  return `compagnon:${slug || 'compagnon'}`
+}
+
+/** Fiche de PNJ du compagnon de départ, déjà membre du groupe. */
+export function companionNpc(spec: CompanionSpec, level: number, location: string, owner: string): NpcState {
+  const st = companionStats(spec.role, level)
+  const r = COMPANION_ROLES[spec.role] ?? COMPANION_ROLES.combattant
+  return {
+    id: companionId(spec),
+    name: spec.name,
+    kind: 'pnj',
+    attitude: 'ATTACHÉ',
+    status: 'vivant',
+    location,
+    knows: [`voyage avec ${owner} depuis le début`],
+    voice: spec.kind === 'animal' ? 'ne parle pas : s’exprime par grognements, postures, regards' : spec.personality,
+    opinion: `fidèle à ${owner}`,
+    inParty: true,
+    hp: st.maxHp,
+    maxHp: st.maxHp,
+    ac: st.ac,
+    attacks: st.attacks,
+    level,
+    companionRole: spec.role,
+    notes: `Compagnon de départ (${spec.kind === 'animal' ? 'animal' : 'personnage'}, ${r.label.toLowerCase()}). ${spec.description}${spec.personality ? ` Caractère : ${spec.personality}.` : ''} Joué par le MJ : agit et réagit de lui-même, sans décider à la place du joueur.`,
+    metAtTurn: 0,
+  }
 }
 
 
@@ -220,6 +271,7 @@ export function buildCharacter(d: CharacterDraft): Character {
     conditions: [],
     resources: { provisions: 5, light: 6, ammo: isRanged ? 20 : 0, fatigue: 0 },
     portrait: d.portrait ?? initials(d.name),
+    ...(d.companion?.name.trim() ? { companion: { ...d.companion, name: d.companion.name.trim() } } : {}),
     reputation: {},
     createdAt: Date.now(),
   }

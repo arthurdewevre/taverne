@@ -15,15 +15,23 @@ import { executeOption, npcOptions, scriptedChoice } from '../engine/combat/ai'
 import { alive } from '../engine/combat/grid'
 import { applyChanges, ensureNpc, worldItemSpec } from '../engine/state'
 import { gainXp } from '../engine/rules'
-import { initials } from '../engine/content'
+import { companionStats, initials } from '../engine/content'
 import { field, refsIn } from '../engine/world'
 import { revealedSet, snapshot } from '../engine/campaign'
 import { uid } from '../engine/dice'
 
 /** Compagnons du groupe convertis en combattants (mêmes règles que tout le monde). */
 export function partyCombatants(deps: GameDeps): Combatant[] {
-  return Object.values(deps.camp.state.npcs)
-    .filter((n) => n.inParty && n.status !== 'mort' && n.status !== 'parti')
+  const members = Object.values(deps.camp.state.npcs).filter((n) => n.inParty && n.status !== 'mort' && n.status !== 'parti')
+  // Le compagnon de départ progresse avec le personnage (mêmes proportions de PV).
+  const lvl = deps.camp.state.character.level
+  for (const n of members) {
+    if (!n.companionRole || (n.level ?? 1) >= lvl) continue
+    const st = companionStats(n.companionRole, lvl)
+    const ratio = n.maxHp ? (n.hp ?? n.maxHp) / n.maxHp : 1
+    Object.assign(n, { level: lvl, maxHp: st.maxHp, hp: Math.max(1, Math.round(st.maxHp * ratio)), ac: st.ac, attacks: st.attacks })
+  }
+  return members
     .map((n) => ({
       id: `g-${n.id}`,
       name: n.name,
@@ -60,7 +68,9 @@ export function compactBoard(s: CombatState): string {
 /** Tour d'un combattant non joueur. Avec l'IA, elle choisit parmi les options légales ; sinon script. */
 export async function runNpcTurn(deps: GameDeps, s: CombatState): Promise<void> {
   const c = activeCombatant(s)
-  if (!alive(c) || c.unconscious || c.isPlayer) {
+  // Jamais de fin de tour à la place du joueur : c'est à lui de jouer.
+  if (c.isPlayer || s.status !== 'en_cours') return
+  if (!alive(c) || c.unconscious) {
     endTurn(s)
     return
   }
@@ -88,6 +98,8 @@ export async function runNpcTurn(deps: GameDeps, s: CombatState): Promise<void> 
       /* repli sur le script */
     }
   }
+  // Si le tour a changé pendant l'appel à l'IA (reprise, autre appareil), on n'agit pas.
+  if (activeCombatant(s) !== c || s.status !== 'en_cours') return
   executeOption(s, c, opts[idx])
   if (s.status === 'en_cours') endTurn(s)
 }

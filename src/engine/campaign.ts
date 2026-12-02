@@ -2,6 +2,7 @@
 import type { Campaign, CampaignState, Character, Clock, WorldBible } from './types'
 import { field, clone } from './world'
 import { uid } from './dice'
+import { companionNpc } from './content'
 import { timeLabel } from './state'
 
 /** Horloges de menace lues dans la bible (« horloge (de 4 à 8 segments) »). */
@@ -29,6 +30,12 @@ export function zoneFor(world: WorldBible, locId: string, hour: number): string 
 export function newCampaignState(character: Character, world: WorldBible, startLocation?: string): CampaignState {
   const firstPlace = startLocation && world.entries[startLocation] ? startLocation : (Object.values(world.entries).find((e) => e.type === 'ville') ?? Object.values(world.entries).find((e) => e.type === 'lieu'))?.id ?? ''
   const hour = 18
+  // Le compagnon choisi à la création fait partie du groupe dès la première scène.
+  const npcs: CampaignState['npcs'] = {}
+  if (character.companion) {
+    const n = companionNpc(character.companion, character.level, firstPlace, character.name)
+    npcs[n.id] = n
+  }
   return {
     character,
     location: firstPlace,
@@ -36,7 +43,7 @@ export function newCampaignState(character: Character, world: WorldBible, startL
     zone: zoneFor(world, firstPlace, hour),
     plane: '',
     time: { day: 1, hour, weather: 'ciel couvert' },
-    npcs: {},
+    npcs,
     quests: [],
     clocks: threatClocks(world),
     discovered: firstPlace ? [firstPlace] : [],

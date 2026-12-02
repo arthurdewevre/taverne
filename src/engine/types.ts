@@ -97,9 +97,22 @@ export interface Character {
   resources: Resources
   deathSaves?: { success: number; failure: number }
   portrait?: string // initiales ou emoji : pas d'images générées par défaut
+  /** Compagnon choisi à la création : il rejoint le groupe au début de chaque aventure. */
+  companion?: CompanionSpec
   /** Réputation par monde (persiste d'une campagne à l'autre). */
   reputation: Record<string, Record<string, number>>
   createdAt: number
+}
+
+export type CompanionRole = 'combattant' | 'tireur' | 'eclaireur' | 'bete' | 'bete_lourde'
+
+export interface CompanionSpec {
+  name: string
+  kind: 'humain' | 'animal'
+  role: CompanionRole
+  /** Qui est-ce, en une ou deux phrases (lien avec le personnage, apparence). */
+  description: string
+  personality: string
 }
 
 export interface Resources {
@@ -194,6 +207,8 @@ export interface NpcState {
   attacks?: Attack[]
   level?: number
   baseMonster?: string // créature de référence
+  /** Compagnon de départ : ses chiffres suivent le niveau du personnage. */
+  companionRole?: CompanionRole
   notes?: string
   metAtTurn: number
 }

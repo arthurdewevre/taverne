@@ -79,7 +79,11 @@ export function CombatScreen() {
   }, [persist])
 
   /** Tours des autres combattants jusqu'au retour du joueur (ou fin du combat). */
+  const othersBusy = useRef(false)
   const runOthers = useCallback(async () => {
+    // Une seule boucle de tours ennemis à la fois (sinon le tour du joueur pouvait être sauté)
+    if (othersBusy.current) return
+    othersBusy.current = true
     setRunning(true)
     const from = s.log.length
     let guard = 0
@@ -92,6 +96,7 @@ export function CombatScreen() {
       }
       if (s.log.slice(from).some((l) => l.notable) && apiKey) await narrateMoments(deps(), s, from)
     } finally {
+      othersBusy.current = false
       setRunning(false)
       rerender()
       await save()

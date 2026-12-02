@@ -7,6 +7,8 @@ import { useEffect, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 import type { CombatState, Combatant, Tile } from '../engine/combat/types'
 import { alive, hostile, tileAt } from '../engine/combat/grid'
+import { FigureBody, FigureDefs, topOf } from './figures'
+import type { Figure } from './figures'
 
 const TW = 40 // largeur d'une case (losange)
 const TH = 20 // hauteur d'une case
@@ -23,222 +25,13 @@ export function iso(x: number, y: number): [number, number] {
   return [(x - y) * HW, (x + y) * HH]
 }
 
-// ---------------------------------------------------------------------------
-// Apparence des figurines
-// ---------------------------------------------------------------------------
-
-export type Weapon = 'epee' | 'arc' | 'baton' | 'dague' | 'masse' | 'lance' | 'aucune'
-
-export interface Figure {
-  kind: 'humain' | 'bete' | 'bete_lourde'
-  weapon: Weapon
-  tunic: string
-  cloak: string
-  hair: string
-  skin: string
-  fur: string
-  furDark: string
-  helmet: boolean
-  shield: boolean
-  outfit: 'tunique' | 'robe' | 'capuche' | 'armure'
-}
-
-const BEAST = /chien|loup|louve|rat|ours|bête|bete|araign|serpent|sanglier|crabe|anguille|lynx|renard|chat|félin|felin|corbeau|faucon|chauve|sangsue|crapaud|vase/i
-const HEAVY = /ours|sanglier|troll|ogre|massive|lourde/i
-
-function hash(s: string): number {
-  let h = 2166136261
-  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619)
-  return h >>> 0
-}
-
-function furOf(name: string): [string, string] {
-  if (/loup|louve|gris|cendre/i.test(name)) return ['#8f989c', '#5c6569']
-  if (/ours/i.test(name)) return ['#5e4029', '#3a2618']
-  if (/sanglier/i.test(name)) return ['#4f3d2e', '#2f231a']
-  if (/rat/i.test(name)) return ['#77706a', '#4c4642']
-  if (/vase|marais|boue/i.test(name)) return ['#5f5c3c', '#3c3a24']
-  if (/chien|chienne/i.test(name)) return ['#7c5b3b', '#4f3a25']
-  return ['#7a6a55', '#4e4335']
-}
-
-function weaponOf(c: Combatant): Weapon {
-  const n = (c.attacks[0]?.name ?? '').toLowerCase()
-  if (/arc|arbal/.test(n) || (c.attacks[0]?.range ?? 1) > 1) return 'arc'
-  if (/bâton|baton|sceptre/.test(n)) return 'baton'
-  if (/dague|couteau|poignard/.test(n)) return 'dague'
-  if (/gourdin|masse|marteau|massue|fléau|fleau/.test(n)) return 'masse'
-  if (/lance|pique|hallebarde|trident/.test(n)) return 'lance'
-  if (/morsure|griffe|poing|serre|crocs/.test(n)) return 'aucune'
-  return 'epee'
-}
-
-/** Apparence d'un combattant (déterministe : le même PNJ garde la même tenue). */
-export function figureFor(c: Combatant, hint?: { animal?: boolean; heavy?: boolean }): Figure {
-  const h = hash(c.name)
-  const animal = hint?.animal ?? (c.personality === 'bete_sauvage' || BEAST.test(c.name))
-  const heavy = hint?.heavy ?? HEAVY.test(c.name)
-  const [fur, furDark] = furOf(c.name)
-  const tunics: Record<Combatant['side'], string[]> = {
-    joueur: ['#2f5d8a', '#3b6e4f', '#7a3b2e', '#5a3f73'],
-    allie: ['#3f6f5a', '#4d6b3a', '#355f6e'],
-    ennemi: ['#6e2f26', '#5a3a2a', '#4a3b30', '#3d2f3a'],
-  }
-  const list = tunics[c.side]
-  const skins = ['#f0cfa6', '#d9a87c', '#b07a52', '#8a5a3a']
-  const hairs = ['#2a1d14', '#5b3a22', '#a8742f', '#d8c08a', '#3c3c3c']
-  return {
-    kind: animal ? (heavy ? 'bete_lourde' : 'bete') : 'humain',
-    weapon: weaponOf(c),
-    tunic: list[h % list.length],
-    cloak: c.side === 'ennemi' ? '#2a1d18' : c.isPlayer ? '#5a3c22' : '#2e3b33',
-    hair: hairs[(h >>> 3) % hairs.length],
-    skin: skins[(h >>> 6) % skins.length],
-    fur,
-    furDark,
-    helmet: c.ac >= 15 || (h >>> 9) % 4 === 0,
-    shield: c.ac >= 16,
-    outfit: weaponOf(c) === 'baton' ? 'robe' : c.ac >= 15 ? 'armure' : weaponOf(c) === 'dague' || weaponOf(c) === 'arc' ? 'capuche' : 'tunique',
-  }
-}
-
 const SIDE_RING: Record<Combatant['side'], string> = { joueur: '#e8b04f', allie: '#6fb3a0', ennemi: '#c75a48' }
-
-function WeaponShape({ w }: { w: Weapon }) {
-  switch (w) {
-    case 'arc':
-      return (
-        <g>
-          <path d="M11 -37 Q20 -24 11 -11" fill="none" stroke="#7a5230" strokeWidth={2} strokeLinecap="round" />
-          <path d="M11 -37 L11 -11" stroke="#e8e0cc" strokeWidth={0.6} />
-        </g>
-      )
-    case 'baton':
-      return (
-        <g>
-          <path d="M9 -8 L12 -42" stroke="#6b4a2b" strokeWidth={2.2} strokeLinecap="round" />
-          <circle cx={12} cy={-43} r={2.6} fill="#8fd0e0" stroke="#3a6f80" strokeWidth={0.8} />
-        </g>
-      )
-    case 'dague':
-      return <path d="M9 -17 L14 -25" stroke="#d5dbe0" strokeWidth={2} strokeLinecap="round" />
-    case 'masse':
-      return (
-        <g>
-          <path d="M9 -16 L14 -30" stroke="#5a3a22" strokeWidth={2.4} strokeLinecap="round" />
-          <circle cx={14.5} cy={-31} r={3.4} fill="#6b5844" stroke="#3a2c1e" strokeWidth={0.8} />
-        </g>
-      )
-    case 'lance':
-      return (
-        <g>
-          <path d="M8 -6 L15 -44" stroke="#6b4a2b" strokeWidth={1.8} strokeLinecap="round" />
-          <path d="M15 -44 L13.4 -38 L16.6 -38 Z" fill="#d5dbe0" />
-        </g>
-      )
-    case 'aucune':
-      return null
-    default:
-      return (
-        <g>
-          <path d="M9 -17 L16 -36" stroke="#dfe5ea" strokeWidth={2.2} strokeLinecap="round" />
-          <path d="M6.6 -19.5 L12 -16" stroke="#8a6a3a" strokeWidth={2} strokeLinecap="round" />
-        </g>
-      )
-  }
-}
-
-function Humanoid({ f }: { f: Figure }) {
-  return (
-    <g>
-      {/* cape */}
-      <path d="M-6.5 -27 Q-11 -16 -9.5 -5 L-2 -7 Z" fill={f.cloak} />
-      {/* jambes et bottes */}
-      <rect x={-4.6} y={-13} width={3.6} height={11} rx={1.2} fill="#3a3229" />
-      <rect x={1} y={-13} width={3.6} height={11} rx={1.2} fill="#2f2822" />
-      <rect x={-5} y={-5} width={4.4} height={3.4} rx={1} fill="#1d1712" />
-      <rect x={0.8} y={-5} width={4.4} height={3.4} rx={1} fill="#1d1712" />
-      {/* bouclier dans le dos du bras gauche */}
-      {f.shield && (
-        <g>
-          <ellipse cx={-7} cy={-19} rx={4.4} ry={6.4} fill="#7a5a34" stroke="#3a2a18" strokeWidth={1} />
-          <circle cx={-7} cy={-19} r={1.3} fill="#c9b07a" />
-        </g>
-      )}
-      {/* bras arrière */}
-      <path d="M-4.5 -25 L-7 -15" stroke={f.tunic} strokeWidth={3.4} strokeLinecap="round" />
-      {/* torse (la robe descend jusqu'aux chevilles) */}
-      {f.outfit === 'robe' ? (
-        <g>
-          <path d="M-6 -28 Q0 -30 6 -28 L8.5 -3 Q0 -1 -8.5 -3 Z" fill={f.tunic} />
-          <path d="M0 -27 L0 -3" stroke="rgba(0,0,0,.18)" strokeWidth={0.8} />
-          <path d="M-8.5 -3 Q0 -1 8.5 -3 L8.3 -4.6 Q0 -2.6 -8.3 -4.6 Z" fill="#c9a84a" opacity={0.8} />
-        </g>
-      ) : (
-        <path d="M-6 -28 Q0 -30 6 -28 L7 -12 Q0 -10 -7 -12 Z" fill={f.tunic} />
-      )}
-      {f.outfit === 'armure' && (
-        <g>
-          <path d="M-5.5 -26 L5.5 -26 L6 -17 L-6 -17 Z" fill="url(#iso-mail)" opacity={0.85} />
-          <ellipse cx={-6} cy={-27} rx={3.4} ry={2.4} fill="#9aa4ab" stroke="#4e575d" strokeWidth={0.6} />
-          <ellipse cx={6} cy={-27} rx={3.4} ry={2.4} fill="#aab4bb" stroke="#4e575d" strokeWidth={0.6} />
-        </g>
-      )}
-      <path d="M-6 -28 Q0 -30 6 -28 L6.3 -24 Q0 -26 -6.3 -24 Z" fill="rgba(255,255,255,.12)" />
-      <rect x={-7} y={-16} width={14} height={2.2} fill="#3a2716" />
-      <rect x={-1.2} y={-16.3} width={2.4} height={2.8} rx={0.5} fill="#c9a84a" />
-      {/* arme puis bras avant */}
-      <WeaponShape w={f.weapon} />
-      <path d="M4.5 -25 L9 -17.5" stroke={f.tunic} strokeWidth={3.4} strokeLinecap="round" />
-      <circle cx={9.3} cy={-17} r={1.7} fill={f.skin} />
-      {/* tête */}
-      <circle cx={0} cy={-33} r={5.6} fill={f.skin} />
-      {f.helmet ? (
-        <g>
-          <path d="M-6 -33 A6 6 0 0 1 6 -33 L6 -31.5 L-6 -31.5 Z" fill="#8a949b" stroke="#4e575d" strokeWidth={0.6} />
-          <rect x={1.6} y={-34} width={1.3} height={5} fill="#6d767c" />
-        </g>
-      ) : f.outfit === 'capuche' ? (
-        <path d="M-7 -30 Q-8 -41 0 -40.5 Q7 -40 6.8 -33 Q4 -37 0.5 -36.5 Q-2 -35 -2.5 -30 Z" fill={f.cloak} stroke="rgba(0,0,0,.3)" strokeWidth={0.5} />
-      ) : (
-        <path d="M-5.8 -32.5 Q-6 -39.5 0 -39 Q6 -39.5 5.8 -33 Q3 -36 -1 -35.5 Q-4 -35 -5.8 -32.5 Z" fill={f.hair} />
-      )}
-      {f.outfit === 'robe' && !f.helmet && <path d="M-6.4 -36 L0 -47 L6.4 -36 Q0 -38 -6.4 -36 Z" fill={f.tunic} stroke="rgba(0,0,0,.25)" strokeWidth={0.5} />}
-      <circle cx={2.8} cy={-33} r={0.85} fill="#1a1410" />
-      <path d="M1.6 -34.8 L4.2 -35.2" stroke="rgba(0,0,0,.45)" strokeWidth={0.6} strokeLinecap="round" />
-      <path d="M2.6 -30.2 L4.6 -30.4" stroke="rgba(90,40,30,.6)" strokeWidth={0.6} strokeLinecap="round" />
-      <circle cx={5.3} cy={-32.2} r={0.9} fill={f.skin} stroke="rgba(0,0,0,.15)" strokeWidth={0.3} />
-    </g>
-  )
-}
-
-function Beast({ f }: { f: Figure }) {
-  const big = f.kind === 'bete_lourde'
-  const k = big ? 1.25 : 1
-  return (
-    <g transform={`scale(${k})`}>
-      <path d={big ? 'M-12 -12 Q-14 -13 -14 -15' : 'M-10.5 -13 Q-16 -16 -15 -23'} fill="none" stroke={f.fur} strokeWidth={2.6} strokeLinecap="round" />
-      <rect x={-9} y={-11} width={2.6} height={10} rx={1} fill={f.furDark} />
-      <rect x={-5.5} y={-11} width={2.6} height={10} rx={1} fill={f.fur} />
-      <rect x={4} y={-11} width={2.6} height={10} rx={1} fill={f.furDark} />
-      <rect x={7.4} y={-11} width={2.6} height={10} rx={1} fill={f.fur} />
-      <ellipse cx={0} cy={-13} rx={11} ry={big ? 6.8 : 5.4} fill={f.fur} />
-      <ellipse cx={-1} cy={-15.5} rx={8} ry={2.2} fill="rgba(255,255,255,.12)" />
-      <ellipse cx={0} cy={-10} rx={8} ry={2} fill={f.furDark} opacity={0.6} />
-      <ellipse cx={10} cy={-18} rx={5.2} ry={4.4} fill={f.fur} />
-      <path d="M13 -19.5 L19 -16.5 L13.5 -14.5 Z" fill={f.furDark} />
-      <circle cx={18.6} cy={-16.6} r={0.9} fill="#14100c" />
-      <path d={big ? 'M7.5 -21 a2 2 0 0 1 3.6 -0.6' : 'M7.6 -21 L8.8 -27 L11.2 -21.4 Z'} fill={f.furDark} />
-      <circle cx={11.8} cy={-19.2} r={0.95} fill="#f3d36a" />
-    </g>
-  )
-}
 
 function Token({ c, f, facing, active, selected, chance, onClick }: { c: Combatant; f: Figure; facing: 1 | -1; active: boolean; selected: boolean; chance: number | null; onClick: () => void }) {
   const [px, py] = iso(c.x + 0.5, c.y + 0.5)
   const lying = c.dead || c.unconscious || c.conditions.includes('à terre')
   const ring = SIDE_RING[c.side]
-  const top = f.kind === 'humain' ? -46 : f.kind === 'bete_lourde' ? -34 : -30
+  const top = topOf(f)
   const icons = [c.conditions.includes('empoisonné') && '☠', c.conditions.includes('enflammé') && '🔥', c.conditions.includes('caché') && '◌', c.conditions.includes('esquive') && '⛨', c.conditions.includes('en fuite') && '↯', c.surrendered && '⚐'].filter(Boolean)
   return (
     <g transform={`translate(${px},${py})`} onClick={onClick} style={{ cursor: 'pointer' }} opacity={c.dead ? 0.55 : 1}>
@@ -249,7 +42,7 @@ function Token({ c, f, facing, active, selected, chance, onClick }: { c: Combata
       <ellipse cx={0} cy={0} rx={12.5} ry={6.2} fill="#2a221b" stroke={ring} strokeWidth={2.4} />
       {active && <ellipse cx={0} cy={0} rx={15.5} ry={7.8} fill="none" stroke="#ffd27a" strokeWidth={1.5} opacity={0.9} />}
       <g transform={lying ? 'translate(0,-2) rotate(-78) scale(0.9)' : `scale(${facing},1)`} filter={c.dead ? 'url(#iso-grey)' : undefined}>
-        {f.kind === 'humain' ? <Humanoid f={f} /> : <Beast f={f} />}
+        <FigureBody f={f} />
       </g>
       {c.dead && <path d="M-6 -6 L6 2 M6 -6 L-6 2" stroke="#d25b48" strokeWidth={2.2} strokeLinecap="round" />}
       {!c.dead && !lying && (
@@ -317,6 +110,12 @@ function blockColors(t: Tile, wall: string): { top: string; left: string; right:
     default:
       return { top: shade(wall === '#000' ? '#3a3632' : wall, 0.28), left: shade(wall === '#000' ? '#2a2724' : wall, 0.12), right: wall === '#000' ? '#1a1816' : wall }
   }
+}
+
+function hash(s: string): number {
+  let h = 2166136261
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619)
+  return h >>> 0
 }
 
 /** Pseudo-aléatoire stable par case (le décor ne « bouge » pas d'un rendu à l'autre). */
@@ -679,13 +478,7 @@ export function IsoBoard(p: IsoBoardProps) {
             <stop offset="0" stopColor="#ffcf7a" stopOpacity={0.28} />
             <stop offset="1" stopColor="#ffcf7a" stopOpacity={0} />
           </radialGradient>
-          <pattern id="iso-mail" width="2" height="2" patternUnits="userSpaceOnUse">
-            <rect width="2" height="2" fill="#7d878e" />
-            <circle cx="1" cy="1" r="0.6" fill="#4e575d" />
-          </pattern>
-          <filter id="iso-grey">
-            <feColorMatrix type="saturate" values="0.1" />
-          </filter>
+          <FigureDefs />
         </defs>
         <polygon points={pts([e3, e2, [e2[0], e2[1] + 12], [e3[0], e3[1] + 12]])} fill={shade(p.floor, -0.35)} />
         <polygon points={pts([e1, e2, [e2[0], e2[1] + 12], [e1[0], e1[1] + 12]])} fill={shade(p.floor, -0.5)} />

@@ -13,7 +13,8 @@ import { callJSON } from '../ai/client'
 import { skillCheck, skillModifier, SKILL_NAMES, DC_TABLE } from '../engine/rules'
 import { DIFFICULTIES } from '../engine/schemas'
 import { sfxDice, vibrate, playMood } from '../ui/fx'
-import { IsoBoard, figureFor } from '../ui/IsoBoard'
+import { IsoBoard } from '../ui/IsoBoard'
+import { combatantLook } from '../ui/look'
 
 export const BOARD_SKINS: Record<string, { floor: string; grid: string; wall: string; label: string }> = {
   taverne: { floor: '#2a2119', grid: '#3d3024', wall: '#0e0b08', label: 'Planches' },
@@ -37,7 +38,7 @@ const FreeActionSchema = z.object({
 })
 
 export function CombatScreen() {
-  const { camp, deps, persist, settings, notify, apiKey } = useStore()
+  const { camp, world, deps, persist, settings, notify, apiKey } = useStore()
   useStore((s) => s.rev)
   const s = camp!.state.combat as CombatState
   const ch = camp!.state.character
@@ -246,10 +247,14 @@ export function CombatScreen() {
 
   // --- Zoom / déplacement du plateau (pincement, molette, glisser)
   const skin = BOARD_SKINS[settings.boardSkin] ?? BOARD_SKINS.taverne
+  const looks = useRef(new Map<string, ReturnType<typeof combatantLook>>())
   const figureOf = (c: Combatant) => {
-    const npc = c.refId ? camp!.state.npcs[c.refId] : undefined
-    const role = npc?.companionRole
-    return figureFor(c, role ? { animal: role === 'bete' || role === 'bete_lourde', heavy: role === 'bete_lourde' } : undefined)
+    let f = looks.current.get(c.id)
+    if (!f) {
+      f = combatantLook(c, world, camp!.state.npcs, ch)
+      looks.current.set(c.id, f)
+    }
+    return f
   }
 
   const stealth = skillModifier(ch, 'Discrétion').mod

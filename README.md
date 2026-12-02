@@ -5,7 +5,7 @@ Jeu de rôle textuel solo, en français, où une IA (l'API Claude d'Anthropic) t
 - **Le monde est préparé à l'avance** (bible du monde) : le narrateur le fait vivre sans l'inventer.
 - **Les dés sont tirés par l'app**, jamais par l'IA. Tu lances le d20 en le faisant glisser.
 - **L'état est tenu par l'app** : PV, objets, PNJ, quêtes, temps. L'IA propose des changements, l'app les vérifie et refuse ceux qui sont illégaux.
-- **Combats tactiques sur plateau**, avec initiative, portée, couvert, attaques d'opportunité, sorts de zone.
+- **Combats tactiques sur plateau**, avec initiative, portée, couvert, attaques d'opportunité, sorts de zone. L'écran montre qui joue, ce qu'il te reste ce tour-ci, tes chances contre la cible et l'intention de chaque ennemi ; les rencontres sont équilibrées automatiquement selon ton niveau.
 - Tu paies uniquement ta consommation d'API, avec ta propre clé.
 
 ---
@@ -152,7 +152,7 @@ Active ensuite **Réglages › Musique d'ambiance automatique**. Sources possibl
 
 | Commande | Ce qu'elle fait | Coût |
 |---|---|---|
-| `npm run verifier` | vérification des types (app et scripts) + 29 tests unitaires du moteur (dés, règles, registre d'état, import du monde, combat) | gratuit |
+| `npm run verifier` | vérification des types (app et scripts) + 35 tests unitaires du moteur (dés et leur physique, règles, registre d'état, import du monde, combat et équilibrage) | gratuit |
 | `npm run monde:verifier -- <dossier>` | rapport d'import d'un monde | gratuit |
 | `npm run cout-tour -- --tours 5` | joue 5 tours et détaille le coût de chaque appel (arbitre, narrateur, contrôle) ; `--narrateur claude-haiku-5-5` pour comparer | 2 à 15 centimes |
 | `npm run scenarios` | 6 scénarios de cohérence : PNJ mort qu'on interroge, objet absent, changement d'arme, voyage rapide, PNJ qui cache un secret, échec critique | moins de 0,30 $ |

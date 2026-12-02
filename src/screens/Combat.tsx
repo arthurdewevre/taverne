@@ -15,13 +15,10 @@ import { DIFFICULTIES } from '../engine/schemas'
 import { sfxDice, vibrate, playMood } from '../ui/fx'
 import { IsoBoard } from '../ui/IsoBoard'
 import { combatantLook } from '../ui/look'
+import { eraOf } from '../ui/figures'
+import { ambienceFor } from '../ui/scenery'
+import { field } from '../engine/world'
 
-export const BOARD_SKINS: Record<string, { floor: string; grid: string; wall: string; label: string }> = {
-  taverne: { floor: '#2a2119', grid: '#3d3024', wall: '#0e0b08', label: 'Planches' },
-  vide: { floor: '#111014', grid: '#24222b', wall: '#000', label: 'Vide' },
-  pierre: { floor: '#3a3835', grid: '#4d4a45', wall: '#141312', label: 'Pierre' },
-  aube: { floor: '#cdbb98', grid: '#b39f7a', wall: '#5a4a35', label: 'Aube' },
-}
 
 const TILE_LABEL: Record<Tile, string> = { '.': 'sol', '#': 'mur', '~': 'eau (difficile)', ':': 'décombres (difficile)', o: 'obstacle (demi-couvert)', c: 'muret (couvert, difficile)', h: 'hauteur', '=': 'escalier (difficile)', O: 'trou', '*': 'sol', ',': 'terrain difficile' }
 
@@ -246,7 +243,14 @@ export function CombatScreen() {
   }
 
   // --- Zoom / déplacement du plateau (pincement, molette, glisser)
-  const skin = BOARD_SKINS[settings.boardSkin] ?? BOARD_SKINS.taverne
+  // Décor du plateau : d'après la description du combat, puis le lieu où se trouve le joueur
+  const place = camp!.state.location
+  const ambience = useMemo(() => {
+    const e = world?.entries[place]
+    const placeText = [camp!.state.locationName, camp!.state.zone, e?.name, e ? field(e, 'type') : '', e ? field(e, 'description et ambiance') : '', e ? field(e, 'ambiance') : ''].filter(Boolean).join(' ; ')
+    return ambienceFor(settings.boardSkin, s.description, placeText, eraOf(world?.theme))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.boardSkin, s.description, place, world])
   const looks = useRef(new Map<string, ReturnType<typeof combatantLook>>())
   const figureOf = (c: Combatant) => {
     let f = looks.current.get(c.id)
@@ -349,9 +353,7 @@ export function CombatScreen() {
       <div className="board-wrap">
         <IsoBoard
           s={s}
-          floor={skin.floor}
-          wall={skin.wall}
-          skin={settings.boardSkin === 'pierre' || settings.boardSkin === 'vide' ? 'dalles' : 'planches'}
+          ambience={ambience}
           reach={reach}
           aoe={aoe}
           planned={!mode && myTurn && plan?.dest ? plan.dest : null}

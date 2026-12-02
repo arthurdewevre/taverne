@@ -59,7 +59,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoRoll: false,
   dice3d: true,
   diceSkin: 'obsidienne',
-  boardSkin: 'taverne',
+  boardSkin: 'auto',
   sounds: true,
   vibration: true,
   musicVolume: 40,
@@ -77,7 +77,7 @@ export const DEFAULT_SETTINGS: Settings = {
 }
 
 const SETTINGS_KEY = 'taverne.settings'
-const SETTINGS_VERSION = 2
+const SETTINGS_VERSION = 3
 const KEY_KEY = 'taverne.apiKey'
 
 function safeGet(k: string): string | null {
@@ -103,6 +103,8 @@ export function loadSettings(): Settings {
     const s = { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<Settings>) }
     // v2 : l'arbitre renforcé (Sonnet pour les actions longues) coûtait cher pour peu de gain.
     if ((s.settingsVersion ?? 1) < 2) s.strongArbiter = false
+    // v3 : le décor du plateau suit le lieu du combat ; l'ancien décor par défaut passe en automatique.
+    if ((s.settingsVersion ?? 1) < 3 && s.boardSkin === 'taverne') s.boardSkin = 'auto'
     s.settingsVersion = SETTINGS_VERSION
     return s
   } catch {

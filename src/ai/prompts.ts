@@ -152,7 +152,7 @@ PNJ ET ENQUÊTE
 - Un PNJ mort, parti ou absent ne peut être ni interrogé ni impliqué.
 
 COMBAT
-- Si l'action déclenche une rixe, une embuscade ou un affrontement où l'initiative compte, remplis « combat » : description du lieu, grille (20 × 14 par défaut, cases de 1,5 m), terrain (murs, obstacles, couvert, eau, hauteur, pièges…), position du joueur et combattants. Les monstres viennent du bestiaire de la bible (ref_id monstre:…), les PNJ de la bible (ref_id pnj:…), avec des statistiques cohérentes avec leur fiche (niveau, PV, CA, attaques avec bonus et dé, vitesse). Les compagnons du groupe sont ajoutés automatiquement : ne les mets pas.
+- Si l'action déclenche une rixe, une embuscade ou un affrontement où l'initiative compte, remplis « combat » : description du lieu (nomme le décor et ses matériaux : ruelle pavée, sous-bois, crypte, salle d'auberge, quai sur pilotis, mine, coursive métallique…), grille (20 × 14 par défaut, cases de 1,5 m), terrain (murs, obstacles, couvert, eau, hauteur, pièges…), position du joueur et combattants. Les monstres viennent du bestiaire de la bible (ref_id monstre:…), les PNJ de la bible (ref_id pnj:…), avec des statistiques cohérentes avec leur fiche (niveau, PV, CA, attaques avec bonus et dé, vitesse). Les compagnons du groupe sont ajoutés automatiquement : ne les mets pas.
 - « quick » = true pour une escarmouche mineure sans enjeu (résolue automatiquement).
 - Sinon « combat » = null.
 

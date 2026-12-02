@@ -6,7 +6,7 @@ import type { Settings as S } from '../game/settings'
 import { callText, KNOWN_MODELS, PRICING } from '../ai/client'
 import { MATURITY_LABELS } from '../ai/prompts'
 import { DICE_SKINS, D20 } from '../ui/Dice'
-import { BOARD_SKINS } from './Combat'
+import { BOARD_CHOICES } from '../ui/scenery'
 import { downloadJson, exportAll, importAll } from '../db'
 import { parseSyncConfig, syncConfigString, syncNow } from '../sync'
 import type { Backup } from '../db'
@@ -197,9 +197,9 @@ export function Settings() {
           </div>
         </div>
         <div className="row">
-          {Object.entries(BOARD_SKINS).map(([k, v]) => (
-            <button key={k} className={`btn small ${s.boardSkin === k ? 'primary' : ''}`} onClick={() => set('boardSkin', k)}>
-              <span style={{ width: 14, height: 14, background: v.floor, border: `1px solid ${v.grid}`, display: 'inline-block' }} /> {v.label}
+          {BOARD_CHOICES.map((v) => (
+            <button key={v.id} className={`btn small ${(s.boardSkin === v.id || (s.boardSkin === 'pierre' && v.id === 'crypte')) ? 'primary' : ''}`} onClick={() => set('boardSkin', v.id)}>
+              <span style={{ width: 14, height: 14, background: v.swatch, border: '1px solid rgba(255,255,255,.2)', display: 'inline-block' }} /> {v.label}
             </button>
           ))}
         </div>

@@ -6,7 +6,7 @@ import type { Character, NpcState, WorldBible, WorldEntry } from '../engine/type
 import type { Combatant } from '../engine/combat/types'
 import { field, refsIn } from '../engine/world'
 import { normalize } from '../engine/rules'
-import { lookFor } from './figures'
+import { eraOf, lookFor } from './figures'
 import type { Figure, LookInput } from './figures'
 
 /** Texte d'apparence d'une fiche (champ « apparence » ou « espèce / peuple, âge, apparence »). */
@@ -42,6 +42,7 @@ export function entryLook(world: WorldBible | null, e: WorldEntry, side: LookInp
     text,
     peopleId: people?.id,
     peopleText: people ? appearanceOf(people) : undefined,
+    era: eraOf(world?.theme),
     ...extra,
   })
 }
@@ -68,5 +69,6 @@ export function combatantLook(c: Combatant, world: WorldBible | null, npcs: Reco
     peopleText: people ? appearanceOf(people) : undefined,
     animal: role ? role === 'bete' || role === 'bete_lourde' : undefined,
     heavy: role ? role === 'bete_lourde' : undefined,
+    era: eraOf(world?.theme),
   })
 }

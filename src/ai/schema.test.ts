@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { toolSchema } from './client'
-import { ArbiterSchema, TurnEndSchema, CheckSchema } from '../engine/schemas'
+import { ArbiterSchema, TurnEndSchema, CheckSchema, ReviewSchema } from '../engine/schemas'
 
 /** Vérifie que tous les objets sont fermés et que toutes leurs propriétés sont requises (mode strict). */
 function strictOk(node: unknown, path = '$'): string[] {
@@ -22,7 +22,7 @@ function strictOk(node: unknown, path = '$'): string[] {
 
 describe('schémas des sorties IA', () => {
   it('sont compatibles avec le mode strict', () => {
-    for (const s of [ArbiterSchema, TurnEndSchema, CheckSchema]) {
+    for (const s of [ArbiterSchema, TurnEndSchema, CheckSchema, ReviewSchema]) {
       const js = toolSchema(s)
       expect(strictOk(js)).toEqual([])
       expect(JSON.stringify(js)).not.toContain('$schema')

@@ -124,9 +124,12 @@ function toAttitude(text: string | null): Attitude | undefined {
 export function advanceTime(state: CampaignState, minutes: number, events: SystemEvent[]): void {
   if (!minutes || minutes <= 0) return
   const before = state.time.day * 24 + state.time.hour
-  const totalMin = state.time.hour * 60 + Math.round(minutes)
+  // Les minutes sont conservées d'une action à l'autre : avant, chaque action de moins
+  // d'une heure était arrondie à zéro et l'horloge du monde restait figée.
+  const totalMin = state.time.hour * 60 + (state.time.minute ?? 0) + Math.round(minutes)
   state.time.day += Math.floor(totalMin / (24 * 60))
   state.time.hour = Math.floor((totalMin % (24 * 60)) / 60)
+  state.time.minute = totalMin % 60
   const after = state.time.day * 24 + state.time.hour
   const c = state.character
   // Une ration par jour entamé
@@ -148,6 +151,11 @@ export function advanceTime(state: CampaignState, minutes: number, events: Syste
     }
   }
   if (minutes >= 60) events.push({ kind: 'temps', text: `${formatDuration(minutes)} passent` })
+}
+
+/** « Jour 2, 7 h 40 » */
+export function clockLabel(t: { day: number; hour: number; minute?: number }): string {
+  return `Jour ${t.day}, ${t.hour} h${t.minute ? ` ${String(t.minute).padStart(2, '0')}` : ''}`
 }
 
 export function formatDuration(min: number): string {
@@ -485,6 +493,7 @@ export function applyChanges(state: CampaignState, changes: Change[], ctx: Apply
           break
         }
         const a = Math.round(amt)
+        if (a === 0) break // « Fatigue +0 » : rien à appliquer ni à afficher
         if (a < 0 && key !== 'fatigue' && c.resources[key] + a < 0) {
           no(`Ressource insuffisante : ${t}`)
           break

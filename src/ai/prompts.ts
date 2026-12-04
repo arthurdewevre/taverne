@@ -91,9 +91,7 @@ FIN DE TOUR (obligatoire)
 Après le texte de narration, appelle l'outil fin_de_tour exactement une fois avec :
 - zone : région et moment en majuscules, ex. « LE LARGE · NUIT » ;
 - lieu : nom du lieu précis où se trouve le personnage ;
-- suggestions : exactement 3 actions courtes à l'infinitif, faisables avec l'état actuel : une « prudente », une « audacieuse » (risque réel), une « inattendue » (révèle une information, change d'angle ou relance l'intrigue). Chacune indique la compétence qui serait lancée (nom exact de la liste des compétences du personnage) ou null si aucun jet n'est requis, et le risque (facile, risqué, très risqué) ;
-- souvenirs : 0 à 3 faits marquants et durables de ce tour (un fait par souvenir, en français, avec mots-clés et identifiants des entités liées) — actes de bonté ou de trahison, promesses, révélations, morts ;
-- tournures : 2 à 5 expressions marquantes que tu viens d'employer (pour ne pas les répéter).
+- suggestions : exactement 3 actions courtes à l'infinitif, faisables avec l'état actuel : une « prudente », une « audacieuse » (risque réel), une « inattendue » (révèle une information, change d'angle ou relance l'intrigue). Chacune indique la compétence qui serait lancée (nom exact de la liste des compétences du personnage) ou null si aucun jet n'est requis, et sa difficulté : trivial (5), facile (8), moyen (12), difficile (15), tres_difficile (18), quasi_impossible (22), ou null sans jet. Cette difficulté est un ENGAGEMENT : si le joueur choisit la suggestion, l'application lance exactement ce jet. Juge-la d'après la situation réelle (obstacles, PNJ, état du personnage) et l'indication de calibrage ; en général prudente = facile ou moyen, audacieuse = difficile ou plus. N'annonce jamais « facile » une action que la scène rend difficile.
 N'écris rien après l'appel d'outil.`
 }
 
@@ -156,6 +154,7 @@ COMBAT
 - « quick » = true pour une escarmouche mineure sans enjeu (résolue automatiquement).
 - Sinon « combat » = null.
 
+« pnj_concernes » : ids des PNJ impliqués. Lors d'un déplacement, mets-y ceux qui accompagnent le personnage (escorte, guide, prisonnier) : l'application les déplace avec lui. Un PNJ qui reste sur place n'y figure pas.
 « dialogue » = true si le tour est essentiellement une conversation. « tension » = 0 à 10 après ce tour.
 
 ${COHERENCE_RULES}`
@@ -164,7 +163,7 @@ ${COHERENCE_RULES}`
 export const CHECK_SYSTEM = `Tu es le CONTRÔLEUR DE CONTINUITÉ d'un jeu de rôle. Tu reçois un texte de narration, le registre d'état (vérité), le résultat figé du tour et la liste des contraintes. Tu réponds en JSON : la liste des contradictions RÉELLES et précises (aucune si tout va bien).
 
 Vérifie :
-- mort_qui_parle : un PNJ mort, parti ou absent parle ou agit ;
+- mort_qui_parle : un PNJ MORT ou PARTI parle ou agit (un PNJ vivant listé comme connu peut avoir accompagné le joueur : ce n'est pas une contradiction) ;
 - objet_absent : le personnage utilise un objet qui n'est pas dans son inventaire ;
 - arme_differente : l'arme ou le sort du récit n'est pas celui du calcul ou de l'équipement ;
 - connaissance_impossible : un PNJ sait ce qu'il ne peut pas savoir ;
@@ -176,14 +175,28 @@ Vérifie :
 - resultat_modifie : la réussite ou l'échec décidé n'est pas respecté ;
 - action_du_joueur : le texte fait agir, parler ou penser le personnage du joueur au-delà de son action.
 Ne signale QUE des contradictions certaines avec le registre ou le résultat figé. En cas de doute, ne signale rien. Sont permis : détails mineurs, figurants anonymes, métaphores, évocation d'un PNJ absent ou mort sans qu'il parle ni agisse, souvenirs.
+Les vêtements et signes décrits dans l'apparence du personnage ne sont pas des objets d'inventaire.
 Pour chaque contradiction, « citation » reprend MOT POUR MOT le passage fautif du texte (une phrase au plus).`
 
-export const PATCH_SYSTEM = `Tu corriges une narration de jeu de rôle en changeant le MOINS de mots possible. On te donne le texte, le registre d'état (vérité) et les contradictions relevées avec leur citation. Pour chacune, renvoie un remplacement : « avant » = le passage exact du texte (copié mot pour mot), « apres » = le même passage corrigé, dans le même style et la même langue. Ne touche à rien d'autre. Si une correction exige de réécrire plus de deux phrases, ne renvoie rien pour elle.`
+/** Extraction des souvenirs et tournures (ajoutée au contrôle, ou seule s'il est désactivé). */
+const MEMORY_RULES = `SOUVENIRS ET TOURNURES (toujours) :
+- « souvenirs » : 0 à 3 faits marquants et DURABLES du texte, un fait par souvenir, en français, rédigés au passé composé avec les noms propres : actes de bonté ou de trahison, promesses, dettes, révélations, découvertes, morts, objets donnés ou perdus. Rien d'anodin ni de purement décoratif. « mots_cles » : 2 à 5 mots-clés en minuscules. « entites » : identifiants entre crochets du registre (PNJ, lieu) concernés.
+- « tournures » : 2 à 5 expressions imagées ou marquantes employées dans le texte (citées mot pour mot, 2 à 6 mots chacune), pour éviter que le narrateur les répète.`
+
+export const REVIEW_SYSTEM = `${CHECK_SYSTEM}
+
+${MEMORY_RULES}`
+
+export const MEMORY_SYSTEM = `Tu es l'archiviste d'un jeu de rôle. On te donne le registre d'état et un texte de narration. Renvoie « contradictions » vide et extrais :
+${MEMORY_RULES}`
+
+export const PATCH_SYSTEM = `Tu corriges une narration de jeu de rôle en changeant le MOINS de mots possible. On te donne le texte, le registre d'état (vérité) et les contradictions relevées avec leur citation. Pour chacune, renvoie un remplacement : « avant » = le passage exact du texte (copié mot pour mot), « apres » = le même passage corrigé, dans le même style et la même langue. Ne touche à rien d'autre. Ne transfère JAMAIS les paroles ou les gestes d'un PNJ au personnage du joueur. Si une correction exige de réécrire plus de deux phrases, ne renvoie rien pour elle.`
 
 export const SUMMARY_SYSTEM = `Tu es l'archiviste d'une campagne de jeu de rôle. À partir du résumé existant et des tours récents, produis :
 - « resume » : le nouveau résumé cumulatif de toute la campagne, factuel, en français, 15 à 25 phrases maximum, sans perdre les faits importants de l'ancien résumé (lieux visités, alliés, ennemis, promesses, dettes, objets clés, quêtes, morts).
 - « pnj » : pour chaque PNJ rencontré listé, son humeur actuelle, la liste COMPLÈTE de ce qu'il sait (seulement ce qu'il a pu apprendre), et ce qu'il pense du joueur. N'utilise que les identifiants fournis.
-- « chronologie » : 1 à 4 jalons datés des tours récents (format « Jour N, H h : fait »).`
+- « chronologie » : 1 à 4 jalons datés des tours récents (format « Jour N, H h : fait »), en reprenant l'horodatage indiqué pour chaque tour (n'invente aucune heure).
+Ne confonds pas « abîmé » et « perdu » : un objet n'est perdu que si le texte le dit. Un PNJ qui accompagne le joueur reste avec lui tant que le texte ne dit pas qu'il est parti.`
 
 export const DIRECTOR_SYSTEM = `Tu es le DIRECTEUR de campagne d'un jeu de rôle. À partir de la bible du monde (index et fiches), tu prépares un PLAN SECRET pour une campagne solo :
 - 3 actes (titre, but) ;

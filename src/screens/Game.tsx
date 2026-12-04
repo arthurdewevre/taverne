@@ -1,10 +1,11 @@
 /** Écran de partie : fil du récit, saisie, suggestions, jets, outils de tour. */
 import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../store'
-import type { Prepared, PendingRoll } from '../game/turn'
+import type { PickedSuggestion, Prepared, PendingRoll } from '../game/turn'
 import { maybeSummarize, openingScene, prepareDirector, prepareTurn, previously, renarrateLast, resolveTurn, rollFor } from '../game/turn'
 import { restoreSnapshot, snapshot, undoLastTurn } from '../engine/campaign'
-import type { RollResult, Suggestion, Turn } from '../engine/types'
+import type { Difficulty, RollResult, Suggestion, Turn } from '../engine/types'
+import { chance, DC_TABLE, skillModifier } from '../engine/rules'
 import { AiError } from '../ai/client'
 import { Narration } from '../ui/Narration'
 import { RollPanel } from '../ui/RollPanel'
@@ -103,7 +104,7 @@ export function Game() {
     }
   }
 
-  async function send(action: string, kind: Turn['actionKind'], skill?: string | null) {
+  async function send(action: string, kind: Turn['actionKind'], sug?: PickedSuggestion) {
     if (!action.trim() || busy) return
     if (!apiKey) {
       notify('Saisis ta clé API dans les Réglages.')
@@ -117,7 +118,7 @@ export function Game() {
     const c = useStore.getState().camp!
     const before = snapshot(c)
     try {
-      const prep = await prepareTurn(mkDeps(), action, kind, skill)
+      const prep = await prepareTurn(mkDeps(), action, kind, sug)
       if (prep.kind === 'clarifier') {
         setNotes([{ kind: 'question', text: prep.question }])
         setInput(action)
@@ -139,15 +140,17 @@ export function Game() {
       restoreSnapshot(c, before)
       setPhase(null)
       setInput(action)
-      fail(e, () => void send(action, kind, skill))
+      fail(e, () => void send(action, kind, sug))
     }
   }
 
   async function finish(prep: Extract<Prepared, { kind: 'pret' }>, roll: RollResult | undefined, before: string) {
     const c = useStore.getState().camp!
+    let recorded = false
     try {
       setPhase('Le narrateur réfléchit…')
       await resolveTurn(mkDeps(), prep, roll, before)
+      recorded = true
       await done()
       if (c.state.combat) {
         vibrate([80, 60, 160])
@@ -158,6 +161,13 @@ export function Game() {
         .then((did) => (did ? persist() : undefined))
         .catch(() => undefined)
     } catch (e) {
+      if (recorded) {
+        // Le tour est joué et enregistré en mémoire : seul l'enregistrement a échoué. On ne le rejoue pas.
+        setPhase(null)
+        setStream('')
+        fail(e, () => void persist())
+        return
+      }
       // Rien n'est à moitié appliqué : on revient à l'état d'avant le tour, le jet est conservé.
       restoreSnapshot(c, before)
       setPhase(null)
@@ -309,7 +319,7 @@ export function Game() {
               {settings.suggestions && last.suggestions.length > 0 && !ch.conditions.includes('mort') && (
                 <div className="suggestions">
                   {last.suggestions.map((s, i) => (
-                    <SuggestionButton key={i} s={s} onPick={() => void send(s.text, 'suggestion', s.skill)} />
+                    <SuggestionButton key={i} s={s} mod={s.skill ? skillModifier(ch, s.skill).mod : 0} onPick={() => void send(s.text, 'suggestion', { skill: s.skill, difficulty: s.difficulty })} />
                   ))}
                 </div>
               )}
@@ -387,14 +397,19 @@ export function Game() {
 
 const KIND_LABEL: Record<Suggestion['kind'], string> = { prudente: 'prudent', audacieuse: 'audacieux', inattendue: 'inattendu' }
 
-function SuggestionButton({ s, onPick }: { s: Suggestion; onPick: () => void }) {
+const DIFF_LABEL: Record<Difficulty, string> = { trivial: 'trivial', facile: 'facile', moyen: 'moyen', difficile: 'difficile', tres_difficile: 'très difficile', quasi_impossible: 'quasi impossible' }
+
+/** Difficulté annoncée = difficulté du jet : DD et chance affichés sont ceux que l'app appliquera. */
+function SuggestionButton({ s, mod, onPick }: { s: Suggestion; mod: number; onPick: () => void }) {
+  const risk = s.skill && s.difficulty ? `${DIFF_LABEL[s.difficulty]} · DD ${DC_TABLE[s.difficulty]} · ${Math.round(chance(mod, DC_TABLE[s.difficulty]) * 100)} %` : s.skill ? (s.risk ?? '') : 'sans jet'
   return (
     <button className="suggestion" onClick={onPick}>
       <span className={`skill-tag ${s.skill ? '' : 'none'}`}>{s.skill ?? 'Pas de lancer'}</span>
       <span className="col" style={{ gap: 0 }}>
         <span>{s.text}</span>
         <span className="risk">
-          {KIND_LABEL[s.kind]} · {s.risk}
+          {KIND_LABEL[s.kind]}
+          {risk ? ` · ${risk}` : ''}
         </span>
       </span>
     </button>

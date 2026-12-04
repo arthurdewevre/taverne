@@ -12,6 +12,7 @@ export interface Settings {
   cheapModel: string
   strongArbiter: boolean
   effort: Effort
+  narratorThinking: boolean
   fallbacks: boolean
   cacheTtl: '5m' | '1h'
   language: string
@@ -48,8 +49,9 @@ export const DEFAULT_SETTINGS: Settings = {
   cheapModel: DEFAULT_MODELS.cheap,
   strongArbiter: false,
   effort: 'low',
+  narratorThinking: false,
   fallbacks: true,
-  cacheTtl: '5m',
+  cacheTtl: '1h',
   language: 'français',
   length: 'moyenne',
   maturity: 2,
@@ -77,7 +79,7 @@ export const DEFAULT_SETTINGS: Settings = {
 }
 
 const SETTINGS_KEY = 'taverne.settings'
-const SETTINGS_VERSION = 3
+const SETTINGS_VERSION = 4
 const KEY_KEY = 'taverne.apiKey'
 
 function safeGet(k: string): string | null {
@@ -105,6 +107,12 @@ export function loadSettings(): Settings {
     if ((s.settingsVersion ?? 1) < 2) s.strongArbiter = false
     // v3 : le décor du plateau suit le lieu du combat ; l'ancien décor par défaut passe en automatique.
     if ((s.settingsVersion ?? 1) < 3 && s.boardSkin === 'taverne') s.boardSkin = 'auto'
+    // v4 : entre deux tours, on dépasse souvent 5 minutes (lecture, jet de dé) : le cache expirait
+    // et tout le contexte était réécrit au prix fort. Le cache d'une heure coûte moins cher au total.
+    if ((s.settingsVersion ?? 1) < 4) {
+      s.cacheTtl = '1h'
+      s.narratorThinking = false
+    }
     s.settingsVersion = SETTINGS_VERSION
     return s
   } catch {
@@ -136,6 +144,7 @@ export function aiConfig(s: Settings, apiKey: string): AiConfig {
     cheapModel: s.cheapModel,
     strongArbiter: s.strongArbiter,
     effort: s.effort,
+    narratorThinking: s.narratorThinking,
     fallbacks: s.fallbacks,
     cacheTtl: s.cacheTtl,
   }

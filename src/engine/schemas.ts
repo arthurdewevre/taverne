@@ -138,14 +138,21 @@ export const TurnEndSchema = z.object({
     z.object({
       texte: z.string(),
       competence: z.string().nullable(),
-      risque: z.enum(['facile', 'risqué', 'très risqué']),
+      difficulte: z.enum(DIFFICULTIES).nullable().describe('difficulté exacte du jet si le joueur choisit cette suggestion ; null si aucun jet'),
       type: z.enum(['prudente', 'audacieuse', 'inattendue']),
     }),
   ),
-  souvenirs: z.array(z.object({ texte: z.string(), mots_cles: z.array(z.string()), entites: z.array(z.string()) })),
-  tournures: z.array(z.string()).describe('expressions marquantes utilisées dans ce texte'),
 })
 export type TurnEnd = z.infer<typeof TurnEndSchema>
+
+const MemoryItemSchema = z.object({ texte: z.string(), mots_cles: z.array(z.string()), entites: z.array(z.string()) })
+
+/** Souvenirs et tournures d'un texte, extraits par le modèle économique (et plus par le narrateur). */
+export const MemoryOutSchema = z.object({
+  souvenirs: z.array(MemoryItemSchema).describe('0 à 3 faits marquants et durables'),
+  tournures: z.array(z.string()).describe('2 à 5 expressions marquantes employées dans le texte'),
+})
+export type MemoryOut = z.infer<typeof MemoryOutSchema>
 
 export const CheckSchema = z.object({
   contradictions: z.array(
@@ -157,6 +164,10 @@ export const CheckSchema = z.object({
   ),
 })
 export type CheckOutput = z.infer<typeof CheckSchema>
+
+/** Relecture d'une narration en un seul appel économique : contrôle de continuité + souvenirs + tournures. */
+export const ReviewSchema = CheckSchema.extend(MemoryOutSchema.shape)
+export type ReviewOutput = z.infer<typeof ReviewSchema>
 
 /** Correction ciblée : remplacements de passages exacts (au lieu d'une réécriture complète). */
 export const PatchSchema = z.object({

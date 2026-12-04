@@ -125,11 +125,12 @@ export function Settings() {
             <option value="high">Élevé (plus lent, plus cher)</option>
           </select>
         </label>
+        {toggle('narratorThinking', 'Réflexion étendue du narrateur', 'Coupée par défaut : le récit n’en a pas besoin et elle se facture en jetons de sortie (Sonnet 5.5).')}
         <label className="field">
           Durée du cache de prompt
           <select value={s.cacheTtl} onChange={(e) => set('cacheTtl', e.target.value as S['cacheTtl'])}>
-            <option value="5m">5 minutes (parties rythmées)</option>
-            <option value="1h">1 heure (longues réflexions entre les tours)</option>
+            <option value="1h">1 heure (recommandé : le contexte reste en cache entre deux tours)</option>
+            <option value="5m">5 minutes (seulement pour des tours enchaînés très vite)</option>
           </select>
         </label>
         {toggle('fallbacks', 'Repli automatique en cas de refus', 'Si le modèle refuse une scène, l’API la relance sur un modèle de repli (Sonnet et Opus).')}

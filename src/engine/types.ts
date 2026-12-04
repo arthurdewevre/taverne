@@ -266,7 +266,10 @@ export interface JournalNote {
 export interface Suggestion {
   text: string
   skill: string | null // null = « Pas de lancer »
-  risk: 'facile' | 'risqué' | 'très risqué'
+  /** Difficulté annoncée : c'est exactement celle du jet si le joueur choisit la suggestion. */
+  difficulty?: RollResult['difficulty'] | null
+  /** Ancien format (avant la V3.0.3) : simple indication de risque, sans lien avec le jet. */
+  risk?: 'facile' | 'risqué' | 'très risqué'
   kind: 'prudente' | 'audacieuse' | 'inattendue'
 }
 
@@ -303,6 +306,8 @@ export interface Turn {
   events: SystemEvent[]
   zone: string // « LE LARGE · NUIT »
   place: string // nom du lieu précis
+  /** Heure du monde à la fin du tour (« Jour 1, 21 h 40 »), pour la chronologie. */
+  clock?: string
   at: number
   /** Instantané avant le tour, pour annuler / régénérer / corriger. */
   before?: string
@@ -333,9 +338,20 @@ export interface DirectorPlan {
   currentStep: string
 }
 
+export interface OpeningSeed {
+  place: string // id ville:/lieu: de la bible
+  hook?: string // id quete: de la bible
+  giver?: string // id pnj: commanditaire de l'accroche
+  situation: string
+  hour: number
+  weather: string
+}
+
 export interface WorldTime {
   day: number
   hour: number // 0-23
+  /** Minutes dans l'heure (absentes des anciennes sauvegardes = 0). */
+  minute?: number
   weather: string
 }
 
@@ -384,4 +400,6 @@ export interface Campaign {
   lastPlayedAt: number
   initialState?: string // pour « Réinitialiser la campagne »
   quick?: boolean // aventure rapide (directeur sur le modèle économique)
+  /** Ouverture tirée au sort par l'app (lieu, accroche, situation) : chaque partie commence autrement. */
+  opening?: OpeningSeed
 }

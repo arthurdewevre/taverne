@@ -24,6 +24,8 @@ export interface AiConfig {
   cheapModel: string // résumés, contrôle, tours ennemis
   strongArbiter: boolean // arbitre sur le modèle du narrateur pour les décisions complexes
   effort: Effort
+  /** Réflexion étendue du narrateur. Coupée par défaut sur Sonnet 5.5 : le récit n'en a pas besoin et elle se paie en jetons de sortie. */
+  narratorThinking: boolean
   fallbacks: boolean
   cacheTtl: '5m' | '1h'
 }
@@ -128,7 +130,17 @@ export interface CallBase {
   messages: BetaMessageParam[]
   maxTokens?: number
   effort?: Effort
+  /** Demande un appel sans réflexion étendue (pris en compte sur Sonnet 5.5 seulement). */
+  noThinking?: boolean
   signal?: AbortSignal
+}
+
+/** Modèles qui ont refusé `between_tools` pendant cette session : on n'insiste pas. */
+const noBetweenTools = new Set<string>()
+
+/** Sonnet 5.5 : `between_tools` est le seul moyen de couper la réflexion (`disabled` renvoie une 400). */
+function thinkingOff(p: CallBase): boolean {
+  return !!p.noThinking && /^claude-sonnet-5-5/.test(p.model) && !noBetweenTools.has(p.model) && (p.effort ?? 'low') !== ('xhigh' as Effort)
 }
 
 function commonParams(cfg: AiConfig, p: CallBase) {
@@ -139,8 +151,16 @@ function commonParams(cfg: AiConfig, p: CallBase) {
     system: p.system,
     messages: p.messages,
     output_config: { effort: p.effort ?? 'low' },
+    ...(thinkingOff(p) ? { thinking: { type: 'between_tools' as const } } : {}),
     ...(fb ? { betas: ['server-side-fallback-2026-07-01'] as Anthropic.Beta.AnthropicBeta[], fallbacks: 'default' as const } : {}),
   }
+}
+
+/** Une 400 due au réglage de réflexion : on le retire et on relance une fois. */
+function thinkingRejected(e: unknown, p: CallBase): boolean {
+  if (!thinkingOff(p) || !(e instanceof Anthropic.BadRequestError) || !/thinking|between_tools/i.test(e.message)) return false
+  noBetweenTools.add(p.model)
+  return true
 }
 
 function checkStop(msg: BetaMessage): void {
@@ -253,9 +273,16 @@ export async function callStream(cfg: AiConfig, p: CallBase & { tools?: Anthropi
     const msg = await stream.finalMessage()
     checkStop(msg)
     const toolInputs = msg.content.filter((b): b is Anthropic.Beta.BetaToolUseBlock => b.type === 'tool_use').map((b) => ({ name: b.name, input: b.input }))
-    const text = msg.content.map((b) => (b.type === 'text' ? b.text : '')).join('')
+    let text = msg.content.map((b) => (b.type === 'text' ? b.text : '')).join('')
+    // Sans réflexion (between_tools), Sonnet 5.5 peut rendre un long texte écrit avant l'appel
+    // d'outil sous forme de bloc « thinking » : on le récupère plutôt que de perdre la narration.
+    if (!text.trim() && thinkingOff(p)) {
+      text = msg.content.map((b) => (b.type === 'thinking' ? b.thinking : '')).filter(Boolean).join('\n\n')
+      if (text) p.onText?.(text, text)
+    }
     return { text, toolInputs, usage: usageCost(msg.model || p.model, msg.usage, cfg.cacheTtl), message: msg }
   } catch (e) {
+    if (thinkingRejected(e, p)) return callStream(cfg, p)
     throw toAiError(e)
   }
 }

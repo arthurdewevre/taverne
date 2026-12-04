@@ -15,7 +15,7 @@ export function keywords(text: string): string[] {
 }
 
 /** Souvenirs pertinents : par entité et par mots-clés, puis les plus récents. */
-export function relevantMemories(memories: Memory[], query: string, entities: string[], limit = 8): Memory[] {
+export function relevantMemories(memories: Memory[], query: string, entities: string[], limit = 8, recent = 3): Memory[] {
   const q = new Set(keywords(query))
   const ents = new Set(entities)
   const scored = memories.map((m, i) => {
@@ -30,12 +30,13 @@ export function relevantMemories(memories: Memory[], query: string, entities: st
     .sort((a, b) => b.s - a.s || b.i - a.i)
     .slice(0, limit)
     .map((x) => x.m)
-  // Toujours les 3 souvenirs les plus récents (continuité immédiate)
-  for (const m of memories.slice(-3)) if (!top.includes(m)) top.push(m)
+  // Les souvenirs les plus récents (continuité immédiate)
+  if (recent > 0) for (const m of memories.slice(-recent)) if (!top.includes(m)) top.push(m)
   return top.sort((a, b) => a.turn - b.turn)
 }
 
-export function characterSheet(c: Character, worldId?: string, world?: WorldBible): string {
+/** Fiche du personnage. `compact` (narrateur) : sans caractéristiques ni détail technique des objets. */
+export function characterSheet(c: Character, worldId?: string, world?: WorldBible, compact = false): string {
   const ws = equippedWeapons(c)
     .map((w) => `${w.name} (${w.damage ?? '1d2'}${(w.range ?? 1) > 1 ? `, portée ${w.range}` : ''}) [id ${w.id}]`)
     .join(' ; ')
@@ -43,7 +44,7 @@ export function characterSheet(c: Character, worldId?: string, world?: WorldBibl
     .map(([slot, id]) => `${slot}: ${c.inventory.find((i) => i.id === id)?.name ?? '?'}`)
     .join(', ')
   const inv = c.inventory
-    .map((i) => `- [${i.id}] ${i.name}${i.quantity > 1 ? ` ×${i.quantity}` : ''} (${i.category}, ${i.rarity}${i.damage ? `, ${i.damage}` : ''}${i.acBonus ? `, CA +${i.acBonus}` : ''}${i.bonuses ? ', ' + Object.entries(i.bonuses).map(([k, v]) => `+${v} ${k}`).join(' ') : ''}${i.drawback ? `, contrepartie : ${i.drawback}` : ''})`)
+    .map((i) => compact ? `- ${i.name}${i.quantity > 1 ? ` ×${i.quantity}` : ''}` : `- [${i.id}] ${i.name}${i.quantity > 1 ? ` ×${i.quantity}` : ''} (${i.category}, ${i.rarity}${i.damage ? `, ${i.damage}` : ''}${i.acBonus ? `, CA +${i.acBonus}` : ''}${i.bonuses ? ', ' + Object.entries(i.bonuses).map(([k, v]) => `+${v} ${k}`).join(' ') : ''}${i.drawback ? `, contrepartie : ${i.drawback}` : ''})`)
     .join('\n')
   const skills = SKILLS.map((s) => {
     const m = skillModifier(c, s.name).mod
@@ -51,10 +52,10 @@ export function characterSheet(c: Character, worldId?: string, world?: WorldBibl
   }).join(', ')
   const rep = worldId && c.reputation[worldId] ? Object.entries(c.reputation[worldId]).map(([f, v]) => `${world?.entries[f]?.name ?? f} ${v >= 0 ? '+' : ''}${v}`).join(', ') : 'aucune'
   return [
-    `PERSONNAGE : ${c.name} — ${c.className}, niveau ${c.level} (XP ${c.xp}/${xpForNext(c.level)}), historique : ${c.background}`,
+    `PERSONNAGE : ${c.name} — ${c.className}, niveau ${c.level}${compact ? '' : ` (XP ${c.xp}/${xpForNext(c.level)})`}, historique : ${c.background}`,
     `Apparence (fixe) : ${c.appearance}`,
     `PV ${c.hp}/${c.maxHp} · PM ${c.mp}/${c.maxMp} · CA ${armorClass(c)} · Argent ${c.money}`,
-    `Caractéristiques : ${Object.entries(c.abilities).map(([k, v]) => `${k} ${v}`).join(', ')}`,
+    ...(compact ? [] : [`Caractéristiques : ${Object.entries(c.abilities).map(([k, v]) => `${k} ${v}`).join(', ')}`]),
     `Armes en main : ${ws}`,
     `Équipement porté : ${equip || 'rien'}`,
     `Inventaire :\n${inv || '(vide)'}`,
@@ -68,7 +69,8 @@ export function characterSheet(c: Character, worldId?: string, world?: WorldBibl
 function npcLine(n: NpcState, world: WorldBible, revealed: Set<string>, full: boolean): string {
   const e = world.entries[n.id]
   const fields = e ? (full ? e.fields : publicFields(e, revealed)) : {}
-  const keep = ['rôle et titre', 'espèce / peuple, âge, apparence', 'voix et manière de parler', 'posture et gestes', 'personnalité', 'but actuel', 'manière de réagir', 'équipement', 'statistiques']
+  // Le narrateur n'a pas besoin des statistiques de combat (le combat a son propre moteur).
+  const keep = ['rôle et titre', 'espèce / peuple, âge, apparence', 'voix et manière de parler', 'posture et gestes', 'personnalité', 'but actuel', 'manière de réagir', 'équipement', ...(full ? ['statistiques'] : [])]
   const parts = [`[${n.id}] ${n.name} — ${n.status.toUpperCase()}, attitude ${n.attitude}${n.inParty ? ', MEMBRE DU GROUPE' : ''}${n.hp !== undefined ? `, PV ${n.hp}/${n.maxHp}` : ''}`]
   for (const k of keep) {
     const v = field({ ...(e ?? { id: n.id, type: 'pnj', name: n.name }), fields } as never, k)
@@ -79,7 +81,7 @@ function npcLine(n: NpcState, world: WorldBible, revealed: Set<string>, full: bo
     for (const [k, v] of secret) parts.push(`  - ${k}: ${v}`)
   }
   if (n.voice && !e) parts.push(`  - voix: ${n.voice}`)
-  if (n.knows.length) parts.push(`  - sait: ${n.knows.join(' ; ')}`)
+  if (n.knows.length) parts.push(`  - sait: ${(full ? n.knows : n.knows.slice(-6)).join(' ; ')}`)
   if (n.mood) parts.push(`  - humeur: ${n.mood}`)
   if (n.opinion) parts.push(`  - pense du joueur: ${n.opinion}`)
   if (n.notes) parts.push(`  - notes: ${n.notes}`)
@@ -114,11 +116,18 @@ export function historyBlock(camp: Campaign): string {
  * précédents). Chaque nouveau tour ne fait qu'ajouter un bloc : le préfixe
  * déjà envoyé est relu depuis le cache de l'API au lieu d'être réécrit.
  */
+/** Numéro du dernier tour qui n'est PAS relu en entier dans l'historique. */
+export function historyStart(camp: Campaign): number {
+  const from = Math.max(0, (camp.state.summarizedAt ?? 0) - 4)
+  const turns = camp.turns.filter((t) => t.n > from).slice(-24)
+  return turns.length ? turns[0].n - 1 : from
+}
+
 export function historyBlocks(camp: Campaign): string[] {
   const from = Math.max(0, (camp.state.summarizedAt ?? 0) - 4)
   const turns = camp.turns.filter((t) => t.n > from).slice(-24)
   const head = [`RÉSUMÉ DE LA CAMPAGNE JUSQU'ICI :\n${camp.state.summary || '(début de la campagne)'}`]
-  if (camp.state.timeline.length) head.push(`CHRONOLOGIE :\n${camp.state.timeline.slice(-15).map((x) => `- Jour ${x.day}, ${x.hour} h (tour ${x.turn}) : ${x.text}`).join('\n')}`)
+  if (camp.state.timeline.length) head.push(`CHRONOLOGIE :\n${camp.state.timeline.slice(-15).map((x) => `- ${/^\s*jour\s+\d/i.test(x.text) ? x.text : `Jour ${x.day}, ${x.hour} h : ${x.text}`}`).join('\n')}`)
   head.push(turns.length ? 'DERNIERS TOURS :' : 'DERNIERS TOURS : (aucun)')
   return [head.join('\n\n'), ...turns.map((t) => turnTranscript(t, true))]
 }
@@ -131,7 +140,7 @@ export function dynamicContext(camp: Campaign, world: WorldBible, revealed: Set<
   const mentioned = entriesMentioned(world, `${opts.action} ${s.locationName}`, 6)
   const out: string[] = []
 
-  out.push(characterSheet(s.character, world.id, world))
+  out.push(characterSheet(s.character, world.id, world, !full))
   out.push(
     `SITUATION : ${s.locationName} [${s.location}] · ${s.zone} · Jour ${s.time.day}, ${s.time.hour} h (${timeLabel(s.time.hour)}) · météo : ${s.time.weather} · plan : ${world.entries[s.plane]?.name ?? 'monde matériel'}`,
   )
@@ -147,7 +156,7 @@ export function dynamicContext(camp: Campaign, world: WorldBible, revealed: Set<
   const dead = Object.values(s.npcs).filter((n) => n.status === 'mort')
   if (dead.length) out.push(`MORTS (ne parlent plus, n'agissent plus) : ${dead.map((n) => `${n.name} [${n.id}]`).join(', ')}`)
   const gone = Object.values(s.npcs).filter((n) => n.status === 'parti' || (n.status !== 'mort' && !present.includes(n)))
-  if (gone.length) out.push(`PNJ ABSENTS DE LA SCÈNE (n'interviennent pas) : ${gone.slice(0, 20).map((n) => `${n.name} [${n.id}] (${n.attitude})`).join(', ')}`)
+  if (gone.length) out.push(`PNJ ABSENTS DE LA SCÈNE (n'interviennent pas) : ${gone.slice(0, 20).map((n) => `${n.name} [${n.id}] (${n.attitude}${n.location && world.entries[n.location] ? `, ${world.entries[n.location].name}` : ''})`).join(', ')}`)
 
   // Fiches citées dans l'action (mots-clés) et factions liées aux PNJ présents
   const factionIds = new Set<string>()
@@ -156,8 +165,8 @@ export function dynamicContext(camp: Campaign, world: WorldBible, revealed: Set<
   const seen = new Set<string>()
   const extraText = extra
     .filter((e) => (seen.has(e.id) ? false : (seen.add(e.id), true)))
-    .slice(0, full ? 6 : 4)
-    .map((e) => entryToText(e, full ? e.fields : publicFields(e, revealed), full ? 900 : 600))
+    .slice(0, full ? 6 : 3)
+    .map((e) => entryToText(e, full ? e.fields : publicFields(e, revealed), full ? 900 : 450))
   if (extraText.length) out.push(`FICHES DE LA BIBLE PERTINENTES :\n${extraText.join('\n\n')}`)
 
   // Secrets : l'arbitre les connaît (pour juger des conditions de révélation), pas le narrateur.
@@ -176,15 +185,19 @@ export function dynamicContext(camp: Campaign, world: WorldBible, revealed: Set<
   if (doneThreats.length) out.push(`MENACES ACCOMPLIES (leurs effets sont réels) : ${doneThreats.map((k) => `${k.name} → ${k.outcome}`).join(' ; ')}`)
 
   // Souvenirs
-  const mems = relevantMemories(s.memories, `${opts.action} ${s.locationName}`, [s.location, ...present.map((n) => n.id)])
+  // Le narrateur relit déjà en entier les tours de l'historique : leurs souvenirs seraient en double.
+  const inHistory = historyStart(camp)
+  const pool = full ? s.memories : s.memories.filter((m) => m.turn <= inHistory)
+  const mems = relevantMemories(pool, `${opts.action} ${s.locationName}`, [s.location, ...present.map((n) => n.id)], full ? 8 : 5, full ? 3 : 0)
   if (mems.length) out.push(`SOUVENIRS (faits établis) :\n${mems.map((m) => `- (tour ${m.turn}) ${m.text}`).join('\n')}`)
 
   // Directeur de campagne : seule l'étape en cours est transmise
   if (camp.director) out.push(`DIRECTION (secrète, ne jamais citer) : ${camp.director.currentStep}`)
   out.push(pacingDirective(s))
 
-  if (opts.role === 'arbitre') out.push(calibrationHint(s.rollHistory))
-  if (opts.role === 'narrateur' && s.recentPhrases.length) out.push(`TOURNURES DÉJÀ UTILISÉES (ne pas réutiliser) : ${s.recentPhrases.slice(-40).join(' | ')}`)
+  // Arbitre (actions libres) et narrateur (difficulté annoncée des suggestions) partagent le même calibrage.
+  out.push(opts.role === 'arbitre' ? calibrationHint(s.rollHistory) : `CALIBRAGE DES SUGGESTIONS : ${calibrationHint(s.rollHistory)}`)
+  if (opts.role === 'narrateur' && s.recentPhrases.length) out.push(`TOURNURES DÉJÀ UTILISÉES (ne pas réutiliser) : ${s.recentPhrases.slice(-20).join(' | ')}`)
   return out.join('\n\n')
 }
 

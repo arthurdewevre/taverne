@@ -29,6 +29,8 @@ Ouvre ensuite http://localhost:5173, va dans **Réglages** et colle ta clé API 
 
 Puis, dans la Taverne : **⚡ Aventure rapide** (personnage tiré au hasard, monde Sombrecloche, partie lancée tout de suite) ou **Nouvelle aventure** (choix du monde et création du personnage).
 
+Chaque partie commence ailleurs : l'app tire au sort une accroche de quête de la bible, son lieu de départ et son commanditaire, une situation d'ouverture, l'heure et la météo.
+
 ## 2. Ta clé API
 
 - Elle est stockée **uniquement sur l'appareil** (localStorage du navigateur), n'est envoyée qu'à `api.anthropic.com`, n'est jamais affichée en entier et n'est **jamais incluse** dans les sauvegardes ni dans la synchro.
@@ -47,9 +49,18 @@ Modèles par défaut (modifiables dans les Réglages) :
 
 Avec le monde Sombrecloche, environ 7 000 jetons de contexte fixe (résumé et index du monde) sont **mis en cache** et relus à 1/20 du prix. L'historique récent est découpé en un bloc par tour : à chaque tour, seul le nouveau bloc est écrit, les précédents sont relus depuis le cache.
 
-Mesuré sur des tours réels (`npm run cout-tour`) : **environ 0,025 $ par tour** en mode « Qualité » (récit par Sonnet), **environ 0,004 $ par tour** en mode « Économique » (récit par Haiku), soit 2,50 $ ou 0,40 $ pour 100 tours. Les deux boutons sont en haut de **Réglages › Modèles et coût**. Le coût de la campagne est affiché en haut de l'écran de partie, et le détail (jetons, cache) dans le menu ☰. Le mode développeur montre le coût de chaque tour.
+Mesuré sur des tours réels (`npm run cout-tour`) : **environ 0,023 $ par tour** en mode « Qualité » (récit par Sonnet), **environ 0,004 $ par tour** en mode « Économique » (récit par Haiku), soit 2,50 $ ou 0,40 $ pour 100 tours. Les deux boutons sont en haut de **Réglages › Modèles et coût**. Le coût de la campagne est affiché en haut de l'écran de partie, et le détail (jetons, cache) dans le menu ☰. Le mode développeur montre le coût de chaque tour.
 
-Pour réduire la facture : effort « Faible » (par défaut), longueur « Courte », tactique ennemie « Script local », ou désactiver la passe de contrôle de continuité. Le narrateur sur Opus (`claude-opus-5-5`) coûte environ deux fois plus.
+En partie réelle, la campagne d'Anselme (V3.0.2) est revenue à **0,053 $ par tour**, deux fois la mesure : entre deux tours, on dépasse souvent 5 minutes (lecture, jet de dé, pause), le cache expirait et tout le contexte (15 000 à 36 000 jetons) était réécrit au prix fort, un tour sur trois. Depuis la V3.0.3, sans changer de modèle :
+
+- le cache dure **1 heure** par défaut (l'écriture coûte un peu plus, mais le contexte n'est plus réécrit après chaque pause) ;
+- la **réflexion étendue du narrateur est coupée** (Sonnet 5.5, `thinking: between_tools`) : le récit n'en a pas besoin et elle se facturait en jetons de sortie, les plus chers. Réactivable dans les Réglages ;
+- **Sonnet n'écrit plus que le récit, le lieu et les 3 suggestions.** Les souvenirs et les tournures sont extraits par Haiku, dans le même appel que le contrôle de continuité (schéma `ReviewSchema`) ; si le contrôle est désactivé, Haiku extrait quand même les souvenirs. Environ 230 jetons de sortie Sonnet en moins par tour ;
+- **le narrateur relit un contexte plus léger** (−19 %, de 4 600 à 3 800 jetons sur la partie d'Anselme) : fiche du personnage sans caractéristiques ni détail technique des objets, PNJ sans statistiques de combat et avec leurs 6 dernières connaissances, 3 fiches de la bible au lieu de 4, et plus de souvenirs des tours qu'il relit déjà en entier dans l'historique. L'arbitre garde le contexte complet.
+
+Mesuré (`npm run cout-tour`, 5 tours enchaînés sans pause) : **0,023 $ par tour**, contre 0,028 $ avant les deux derniers points. Le gain principal se fait sur les pauses : appliqué aux 24 tours de la campagne d'Anselme, le cache d'une heure aurait évité 6 des 8 réécritures complètes (les 2 autres suivaient une pause de plus d'une heure). Estimation en partie réelle : **environ 0,025 $ par tour au lieu de 0,053 $**.
+
+Pour réduire encore la facture : longueur « Courte », tactique ennemie « Script local », ou désactiver la passe de contrôle de continuité. Le narrateur sur Opus (`claude-opus-5-5`) coûte environ deux fois plus.
 
 ## 4. Installer sur ton téléphone
 
@@ -127,7 +138,7 @@ Mondes fournis :
 2. L'**arbitre** décide en JSON strict : jet nécessaire ou non, compétence, niveau de difficulté (trivial 5, facile 8, moyen 12, difficile 15, très difficile 18, quasi impossible 22), conséquences en cas de réussite et d'échec. Si l'action est ambiguë, il pose **une** question ; si elle est impossible (« Ton personnage ne possède pas de corde »), il refuse et propose une alternative.
 3. Tu **lances le d20** en le faisant glisser. Avantage et désavantage, 20 et 1 naturels sont gérés.
 4. L'app **applique** les changements légaux (PV, objets, lieu, temps, attitudes, horloges…) et refuse les autres.
-5. Le **narrateur** raconte ce résultat figé, sans pouvoir le modifier, puis propose 3 suggestions : une prudente, une audacieuse, une inattendue.
+5. Le **narrateur** raconte ce résultat figé, sans pouvoir le modifier, puis propose 3 suggestions : une prudente, une audacieuse, une inattendue. Chacune affiche sa difficulté, son DD et tes chances (« facile · DD 8 · 75 % ») : c'est **exactement** le jet qui sera lancé si tu la choisis, l'arbitre ne peut plus le changer.
 6. La **passe de contrôle** vérifie la continuité (morts qui parlent, objet absent, mauvaise arme, lieu incohérent, langue étrangère…). Une contradiction n'est retenue que si le contrôleur cite le passage exact ; seule la phrase fautive est alors corrigée, par le modèle économique (plus de réécriture complète automatique).
 
 Sous chaque tour : **Annuler**, **Éditer mon action**, **Régénérer**, **Corriger** (réécrit le tour en signalant l'erreur, sans relancer les dés) et **Signaler** une incohérence.
@@ -153,9 +164,9 @@ Active ensuite **Réglages › Musique d'ambiance automatique**. Sources possibl
 
 | Commande | Ce qu'elle fait | Coût |
 |---|---|---|
-| `npm run verifier` | vérification des types (app et scripts) + 40 tests unitaires du moteur (dés et leur physique, règles, registre d'état, import du monde, combat et équilibrage) | gratuit |
+| `npm run verifier` | vérification des types (app et scripts) + 60 tests unitaires du moteur (dés et leur physique, règles, registre d'état, import du monde, combat et équilibrage, corrections de la V3.0.3) | gratuit |
 | `npm run monde:verifier -- <dossier>` | rapport d'import d'un monde | gratuit |
-| `npm run cout-tour -- --tours 5` | joue 5 tours et détaille le coût de chaque appel (arbitre, narrateur, contrôle) ; `--narrateur claude-haiku-5-5` pour comparer | 2 à 15 centimes |
+| `npm run cout-tour -- --tours 5` | joue 5 tours et détaille le coût de chaque appel (arbitre, narrateur, contrôle) ; `--narrateur claude-haiku-5-5`, `--cache 5m` ou `--reflexion oui` pour comparer | 2 à 15 centimes |
 | `npm run scenarios` | 6 scénarios de cohérence : PNJ mort qu'on interroge, objet absent, changement d'arme, voyage rapide, PNJ qui cache un secret, échec critique | moins de 0,30 $ |
 | `npm run joueur-test -- --tours 50 --profils prudent,bourrin,bavard,voleur` | joue automatiquement et produit `reports/rapport-<date>.md` : contradictions, taux de réussite des jets, répétitions, refus, coût, comparaison avec le rapport précédent | 0,4 à 2,5 centimes par tour |
 

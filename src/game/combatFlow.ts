@@ -249,7 +249,7 @@ export async function endCombatFlow(deps: GameDeps): Promise<Turn> {
     actionKind: 'combat',
     resultLabel: statusLabel(s.status).replace(/^./, (c) => c.toUpperCase()),
     narration: nar.text,
-    suggestions: nar.end.suggestions.slice(0, 3).map((x) => ({ text: x.texte, skill: x.competence, risk: x.risque, kind: x.type })),
+    suggestions: nar.end.suggestions.slice(0, 3).map((x) => ({ text: x.texte, skill: x.competence, difficulty: x.competence ? (x.difficulte ?? 'moyen') : null, kind: x.type })),
     events: end.events,
     zone: nar.end.zone || camp.state.zone,
     place: nar.end.lieu || camp.state.locationName,

@@ -11,16 +11,16 @@
 import type Anthropic from '@anthropic-ai/sdk'
 import type { AiConfig, BetaMessageParam, BetaTextBlockParam, Usage } from '../ai/client'
 import { addUsage, cachedText, callJSON, callStream, toolSchema, ZERO_USAGE } from '../ai/client'
-import { arbiterSystem, CHECK_SYSTEM, DIRECTOR_SYSTEM, narratorSystem, PATCH_SYSTEM, PREVIOUSLY_SYSTEM, SUMMARY_SYSTEM } from '../ai/prompts'
-import type { ArbiterOutput, Change, TurnEnd } from '../engine/schemas'
-import { ArbiterSchema, CheckSchema, DirectorSchema, PatchSchema, PreviouslySchema, SummarySchema, TurnEndSchema } from '../engine/schemas'
+import { arbiterSystem, DIRECTOR_SYSTEM, MEMORY_SYSTEM, narratorSystem, PATCH_SYSTEM, PREVIOUSLY_SYSTEM, REVIEW_SYSTEM, SUMMARY_SYSTEM } from '../ai/prompts'
+import type { ArbiterOutput, Change, MemoryOut, TurnEnd } from '../engine/schemas'
+import { ArbiterSchema, DirectorSchema, PatchSchema, PreviouslySchema, ReviewSchema, SummarySchema, TurnEndSchema } from '../engine/schemas'
 import type { Campaign, Memory, RollResult, Suggestion, SystemEvent, Turn, WorldBible } from '../engine/types'
 import { chance, DC_TABLE, findSkill, resultLabel, skillCheck, skillModifier, SKILL_NAMES, normalize } from '../engine/rules'
-import { advanceTime, applyChanges, trainAfterRoll, turnXp } from '../engine/state'
+import { advanceTime, applyChanges, clockLabel, trainAfterRoll, turnXp } from '../engine/state'
 import type { ApplyContext } from '../engine/state'
 import { dynamicContext, historyBlocks, keywords, presentNpcs } from '../engine/context'
 import { revealedSet, saveRevealed, snapshot, zoneFor } from '../engine/campaign'
-import { entryToText, worldIndex, worldSummary } from '../engine/world'
+import { entryToText, field, worldIndex, worldSummary } from '../engine/world'
 import { uid } from '../engine/dice'
 import type { Settings } from './settings'
 import { styleOf } from './settings'
@@ -102,11 +102,28 @@ function isComplex(action: string, kind: Turn['actionKind'], deps: GameDeps): bo
   return kind === 'libre' && action.length > 140 && deps.camp.state.tension >= 7
 }
 
-export async function prepareTurn(deps: GameDeps, action: string, actionKind: Turn['actionKind'], suggestedSkill?: string | null): Promise<Prepared> {
+/** Suggestion choisie par le joueur : sa compétence et sa difficulté annoncées font foi. */
+export type PickedSuggestion = Pick<Suggestion, 'skill' | 'difficulty'>
+
+/** La difficulté annoncée sur une suggestion est un engagement : l'app impose ce jet à l'arbitre. */
+function suggestionHint(sug: PickedSuggestion | undefined): string {
+  if (!sug) return ''
+  if (sug.skill && sug.difficulty) return `\n(Le joueur a choisi une suggestion annoncée avec un jet de ${sug.skill}, difficulté ${sug.difficulty} (DD ${DC_TABLE[sug.difficulty]}). L'application lancera exactement ce jet : écris les conséquences de réussite et d'échec en conséquence.)`
+  if (!sug.skill && sug.difficulty === null) return "\n(Le joueur a choisi une suggestion annoncée sans jet : l'application n'en lancera pas ; décris le résultat d'une action réussie.)"
+  return `\n(Le joueur a choisi une suggestion ${sug.skill ? `associée à la compétence ${sug.skill}` : 'sans jet'} ; garde-la sauf incohérence.)`
+}
+
+export function imposeSuggestion(data: ArbiterOutput, sug: PickedSuggestion | undefined): void {
+  if (!sug || data.decision !== 'resoudre') return
+  if (sug.skill && sug.difficulty) data.jet = { ...data.jet, requis: true, competence: sug.skill, caracteristique: null, difficulte: sug.difficulty }
+  else if (!sug.skill && sug.difficulty === null) data.jet = { ...data.jet, requis: false }
+}
+
+export async function prepareTurn(deps: GameDeps, action: string, actionKind: Turn['actionKind'], suggestion?: PickedSuggestion): Promise<Prepared> {
   const { camp, cfg } = deps
   deps.onPhase?.('Le narrateur réfléchit…')
   const dynamic = dynamicContext(camp, deps.world, revealedSet(camp), { role: 'arbitre', action })
-  const hint = suggestedSkill !== undefined ? `\n(Le joueur a choisi une suggestion ${suggestedSkill ? `associée à la compétence ${suggestedSkill}` : 'sans jet'} ; garde-la sauf incohérence.)` : ''
+  const hint = suggestionHint(suggestion)
   const instruction = `ACTION DU JOUEUR (tour ${camp.turnCount + 1}) : « ${action} »${hint}\n\nDécide en JSON selon tes règles.`
   const model = cfg.strongArbiter && isComplex(action, actionKind, deps) ? cfg.narratorModel : cfg.arbiterModel
   const { data, usage } = await callJSON(cfg, ArbiterSchema, {
@@ -118,6 +135,7 @@ export async function prepareTurn(deps: GameDeps, action: string, actionKind: Tu
     signal: deps.signal,
   })
   addCost(camp, usage)
+  imposeSuggestion(data, suggestion)
   if (data.decision === 'clarifier' && data.question) return { kind: 'clarifier', question: data.question, usage }
   if (data.decision === 'refuser' && data.refus) return { kind: 'refuser', refus: data.refus, alternative: data.alternative, usage }
   let roll: PendingRoll | null = null
@@ -155,7 +173,11 @@ function resolve(deps: GameDeps, prep: Extract<Prepared, { kind: 'pret' }>, roll
   const branch = success ? a.reussite : a.echec
   const ctx = applyCtx(deps)
   const changes: Change[] = [...branch.changements, ...a.toujours]
+  const fromLoc = st.location
   const res = applyChanges(st, changes, ctx)
+  // Les PNJ impliqués qui étaient sur place suivent le personnage (escorte, guide) :
+  // sinon ils « disparaissent » du registre et le narrateur cesse de les faire exister.
+  if (st.location !== fromLoc) followers(st, fromLoc, a.pnj_concernes)
   saveRevealed(camp, ctx.revealed)
   const events = [...res.events]
   // Le temps passe (hors trajet déjà compté par un déplacement)
@@ -198,6 +220,13 @@ function resolve(deps: GameDeps, prep: Extract<Prepared, { kind: 'pret' }>, roll
   return { facts, events, applied: res.applied, rejected: res.rejected, combatIntro }
 }
 
+function followers(st: Campaign['state'], fromLoc: string, ids: string[]): void {
+  for (const id of ids) {
+    const n = st.npcs[id]
+    if (n && !n.inParty && n.status !== 'mort' && n.status !== 'parti' && n.location === fromLoc) n.location = st.location
+  }
+}
+
 function rollText(r: RollResult | undefined): string {
   if (!r) return 'Aucun jet (action sans risque).'
   const adv = r.advantage ? ` avec ${r.advantage === 'avantage' ? 'avantage' : 'désavantage'} (dés ${r.rolls.join(' et ')})` : ''
@@ -218,7 +247,7 @@ function resolutionText(action: string, roll: RollResult | undefined, r: Resolut
 
 const FIN_DE_TOUR = {
   name: 'fin_de_tour',
-  description: 'Termine le tour : zone, lieu précis, 3 suggestions, souvenirs marquants et tournures employées. À appeler une fois, après la narration.',
+  description: 'Termine le tour : zone, lieu précis et 3 suggestions. À appeler une fois, après la narration.',
   input_schema: toolSchema(TurnEndSchema),
   strict: true,
 } as Anthropic.Beta.BetaTool
@@ -241,6 +270,7 @@ export async function narrate(deps: GameDeps, resolution: string, opts: { exclud
     messages: turnMessages(deps, dynamic, instruction, opts.excludeLast),
     maxTokens: 8000,
     effort: cfg.effort,
+    noThinking: !cfg.narratorThinking,
     tools: [FIN_DE_TOUR],
     signal: deps.signal,
     onText: (_d, full) => deps.onText?.(full),
@@ -255,7 +285,7 @@ export async function narrate(deps: GameDeps, resolution: string, opts: { exclud
     // Le narrateur n'a pas appelé l'outil (tool_choice auto) : on le reconstitue à part.
     const r = await callJSON(cfg, TurnEndSchema, {
       model: cfg.cheapModel,
-      system: [{ type: 'text', text: 'À partir de cette narration de jeu de rôle et de l’état, produis la fin de tour (zone, lieu, 3 suggestions prudente/audacieuse/inattendue avec compétence, souvenirs, tournures). Compétences possibles : ' + SKILL_NAMES.join(', ') }],
+      system: [{ type: 'text', text: 'À partir de cette narration de jeu de rôle et de l’état, produis la fin de tour (zone, lieu, 3 suggestions prudente/audacieuse/inattendue avec compétence et difficulté). Compétences possibles : ' + SKILL_NAMES.join(', ') }],
       messages: [{ role: 'user', content: `${dynamic.slice(0, 6000)}\n\nNARRATION :\n${res.text}` }],
       maxTokens: 2000,
       signal: deps.signal,
@@ -273,9 +303,9 @@ export async function narrate(deps: GameDeps, resolution: string, opts: { exclud
 
 function registryText(deps: GameDeps): string {
   const st = deps.camp.state
-  const dead = Object.values(st.npcs).filter((n) => n.status === 'mort' || n.status === 'parti').map((n) => `${n.name} (${n.status})`)
-  const present = presentNpcs(st).map((n) => `${n.name} [${n.attitude}]`)
-  return `REGISTRE D'ÉTAT :\n- Personnage : ${st.character.name}, PV ${st.character.hp}/${st.character.maxHp}\n- Armes équipées et inventaire : ${st.character.inventory.map((i) => i.name).join(', ')}\n- Lieu : ${st.locationName}, jour ${st.time.day} ${st.time.hour} h\n- PNJ présents : ${present.join(', ') || 'aucun'}\n- Morts ou partis : ${dead.join(', ') || 'aucun'}\n- PNJ connus : ${Object.values(st.npcs).map((n) => n.name).join(', ')}`
+  const dead = Object.values(st.npcs).filter((n) => n.status === 'mort' || n.status === 'parti').map((n) => `${n.name} [${n.id}] (${n.status})`)
+  const present = presentNpcs(st).map((n) => `${n.name} [${n.id}] (${n.attitude})`)
+  return `REGISTRE D'ÉTAT :\n- Personnage : ${st.character.name}, PV ${st.character.hp}/${st.character.maxHp}\n- Apparence et tenue (fixes, ce ne sont pas des objets d'inventaire) : ${st.character.appearance}\n- Armes équipées et inventaire : ${st.character.inventory.map((i) => i.name).join(', ')}\n- Lieu : ${st.locationName} [${st.location}], jour ${st.time.day} ${st.time.hour} h\n- PNJ présents : ${present.join(', ') || 'aucun'}\n- Morts ou partis : ${dead.join(', ') || 'aucun'}\n- PNJ connus : ${Object.values(st.npcs).map((n) => `${n.name} [${n.id}]`).join(', ')}`
 }
 
 /** Comparaison tolérante (espaces, apostrophes et guillemets typographiques). */
@@ -292,20 +322,48 @@ export interface CheckProblem {
   citation: string
 }
 
-export async function continuityCheck(deps: GameDeps, text: string, resolution: string): Promise<{ problems: string[]; found: CheckProblem[]; usage: Usage; raw: unknown }> {
+export interface Review {
+  problems: string[]
+  found: CheckProblem[]
+  memories: MemoryOut
+  usage: Usage
+  raw: unknown
+}
+
+/**
+ * Relecture d'une narration par le modèle économique, en UN appel : contrôle de continuité
+ * (si `check`) + souvenirs + tournures. Le narrateur (modèle cher) n'écrit plus que le récit,
+ * le lieu et les suggestions.
+ */
+export async function reviewNarration(deps: GameDeps, text: string, resolution: string, check: boolean): Promise<Review> {
   const { camp, cfg } = deps
-  const { data, usage } = await callJSON(cfg, CheckSchema, {
+  const { data, usage } = await callJSON(cfg, ReviewSchema, {
     model: cfg.cheapModel,
-    system: [{ type: 'text', text: CHECK_SYSTEM }],
-    messages: [{ role: 'user', content: `${registryText(deps)}\n\n${resolution}\n\nTEXTE À CONTRÔLER :\n${text}` }],
-    maxTokens: 2000,
+    system: [{ type: 'text', text: check ? REVIEW_SYSTEM : MEMORY_SYSTEM }],
+    messages: [{ role: 'user', content: `${registryText(deps)}\n\n${resolution}\n\nTEXTE ${check ? 'À CONTRÔLER' : 'DE NARRATION'} :\n${text}` }],
+    maxTokens: 2500,
     signal: deps.signal,
   })
   addCost(camp, usage)
   // Une contradiction dont la citation n'existe pas dans le texte est une fausse alerte.
   const body = loose(text)
-  const found = data.contradictions.filter((c) => c.citation.trim().length > 3 && body.includes(loose(c.citation)))
-  return { problems: found.map((c) => `${c.type} : ${c.detail}`), found, usage, raw: data }
+  const found = check ? data.contradictions.filter((c) => c.citation.trim().length > 3 && body.includes(loose(c.citation))) : []
+  return { problems: found.map((c) => `${c.type} : ${c.detail}`), found, memories: { souvenirs: data.souvenirs.slice(0, 3), tournures: data.tournures.slice(0, 5) }, usage, raw: data }
+}
+
+/** Contrôle de continuité seul (scripts de scénarios). */
+export function continuityCheck(deps: GameDeps, text: string, resolution: string): Promise<Review> {
+  return reviewNarration(deps, text, resolution, true)
+}
+
+/** Souvenirs d'un texte sans contrôle (ouverture, régénération) ; un échec n'empêche rien. */
+async function memoriesOf(deps: GameDeps, text: string, resolution: string): Promise<{ memories: MemoryOut; usage: Usage }> {
+  try {
+    const r = await reviewNarration(deps, text, resolution, false)
+    return { memories: r.memories, usage: r.usage }
+  } catch {
+    return { memories: { souvenirs: [], tournures: [] }, usage: ZERO_USAGE }
+  }
 }
 
 /**
@@ -333,17 +391,49 @@ export async function patchNarration(deps: GameDeps, text: string, problems: Che
   return { text: changed ? out : null, usage }
 }
 
+/**
+ * Contradictions « PNJ absent qui agit » portant sur un PNJ vivant et connu : il a
+ * accompagné le joueur sans que le registre le suive. On le replace dans la scène
+ * (au lieu de réécrire le texte, ce qui faisait parler le personnage du joueur à sa place).
+ */
+function namedIn(name: string, hay: string): boolean {
+  const full = normalize(name)
+  const last = full.split(' ').pop() ?? ''
+  return hay.includes(full) || (last.length >= 5 && ` ${hay} `.includes(` ${last} `))
+}
+
+export function rejoinScene(st: Campaign['state'], found: CheckProblem[]): Set<CheckProblem> {
+  const out = new Set<CheckProblem>()
+  const present = new Set(presentNpcs(st).map((n) => n.id))
+  for (const p of found) {
+    if (p.type !== 'mort_qui_parle' && p.type !== 'autre') continue
+    const hay = normalize(`${p.citation} ${p.detail}`)
+    const n = Object.values(st.npcs).find((x) => x.status !== 'mort' && x.status !== 'parti' && !present.has(x.id) && x.kind !== 'figurant' && namedIn(x.name, hay))
+    if (!n) continue
+    n.location = st.location
+    out.add(p)
+  }
+  return out
+}
+
 // ---------------------------------------------------------------------------
 // Assemblage d'un tour
 // ---------------------------------------------------------------------------
 
-function toSuggestions(end: TurnEnd): Suggestion[] {
-  return end.suggestions.slice(0, 3).map((s) => ({ text: s.texte, skill: s.competence ? (findSkill(s.competence)?.name ?? s.competence) : null, risk: s.risque, kind: s.type }))
+export function toSuggestions(end: TurnEnd): Suggestion[] {
+  return end.suggestions.slice(0, 3).map((s) => {
+    const skill = s.competence ? (findSkill(s.competence)?.name ?? s.competence) : null
+    // Une compétence sans difficulté (ou l'inverse) n'aurait pas de jet cohérent : on complète.
+    const difficulty = skill ? (s.difficulte ?? 'moyen') : null
+    return { text: s.texte, skill, difficulty, kind: s.type }
+  })
 }
 
-function recordMemories(camp: Campaign, end: TurnEnd, turn: number): void {
+export function recordMemories(camp: Campaign, end: MemoryOut, turn: number): void {
   for (const m of end.souvenirs) {
-    const mem: Memory = { id: uid('mem-'), turn, text: m.texte, keywords: m.mots_cles.map((k) => k.toLowerCase()), entities: m.entites, scope: 'campagne' }
+    // Le modèle recopie parfois les identifiants avec leurs crochets « [pnj:x] » : on les retire.
+    const entities = m.entites.map((e) => e.replace(/^\s*\[|\]\s*$/g, '').trim()).filter(Boolean)
+    const mem: Memory = { id: uid('mem-'), turn, text: m.texte, keywords: m.mots_cles.map((k) => k.toLowerCase()), entities, scope: 'campagne' }
     // Conflits signalés plutôt qu'écrasés (J2)
     const kw = new Set(keywords(m.texte))
     const rival = camp.state.memories.find((o) => o.entities.some((e) => mem.entities.includes(e)) && keywords(o.text).filter((w) => kw.has(w)).length >= 3 && normalize(o.text) !== normalize(mem.text))
@@ -363,15 +453,20 @@ export async function resolveTurn(deps: GameDeps, prep: Extract<Prepared, { kind
   let usage = addUsage(prep.usage, nar.usage)
   let checkRaw: unknown
   let alerts: string[] = []
-  if (deps.settings.continuityCheck && nar.text) {
-    deps.onPhase?.('Vérification de la continuité…')
+  let memories: MemoryOut = { souvenirs: [], tournures: [] }
+  if (nar.text) {
+    const check = deps.settings.continuityCheck
+    deps.onPhase?.(check ? 'Vérification de la continuité…' : 'Le narrateur range ses souvenirs…')
     try {
-      const chk = await continuityCheck(deps, nar.text, resolution)
+      const chk = await reviewNarration(deps, nar.text, resolution, check)
       usage = addUsage(usage, chk.usage)
+      memories = chk.memories
       checkRaw = chk.raw
       alerts = chk.problems
       for (const p of chk.problems) camp.alerts.push({ turn: camp.turnCount + 1, text: p, at: Date.now() })
-      const serious = chk.found.filter((p) => SERIOUS.has(p.type))
+      // Un PNJ vivant mais noté ailleurs qui parle dans la scène l'a suivie : on corrige le registre, pas le texte.
+      const moved = rejoinScene(camp.state, chk.found)
+      const serious = chk.found.filter((p) => SERIOUS.has(p.type) && !moved.has(p))
       if (serious.length) {
         // Correction ciblée et économique ; la réécriture complète reste manuelle (bouton Corriger).
         deps.onPhase?.('Correction d’un détail…')
@@ -399,6 +494,7 @@ export async function resolveTurn(deps: GameDeps, prep: Extract<Prepared, { kind
     events: r.events,
     zone: nar.end.zone || st.zone,
     place: nar.end.lieu || st.locationName,
+    clock: clockLabel(st.time),
     at: Date.now(),
     before,
     checkAlerts: alerts,
@@ -406,7 +502,7 @@ export async function resolveTurn(deps: GameDeps, prep: Extract<Prepared, { kind
   }
   turn.resolution = resolution
   st.zone = turn.zone
-  recordMemories(camp, nar.end, turn.n)
+  recordMemories(camp, memories, turn.n)
   camp.turns.push(turn)
   camp.updatedAt = camp.lastPlayedAt = Date.now()
   updateDirector(camp)
@@ -424,7 +520,8 @@ export async function renarrateLast(deps: GameDeps, correction?: string): Promis
   last.suggestions = toSuggestions(nar.end)
   last.zone = nar.end.zone || last.zone
   last.place = nar.end.lieu || last.place
-  recordMemories(camp, nar.end, last.n)
+  const mem = await memoriesOf(deps, nar.text, last.resolution)
+  recordMemories(camp, mem.memories, last.n)
   if (correction) camp.reports.push({ turn: last.n, text: correction, context: last.resolution.slice(0, 2000), at: Date.now() })
   return last
 }
@@ -438,10 +535,16 @@ export async function prepareDirector(deps: GameDeps, quick = false): Promise<vo
   const { camp, cfg, world } = deps
   deps.onPhase?.('Le directeur prépare la campagne…')
   const threats = Object.values(world.entries).filter((e) => e.type === 'menace' || e.type === 'faction' || e.type === 'quete' || e.type === 'secret')
+  // L'accroche tirée au sort passe en tête, le reste est mélangé : le directeur ne relit plus toujours les mêmes fiches dans le même ordre.
+  const op = camp.opening
+  threats.sort((a, b) => (a.id === op?.hook ? -1 : b.id === op?.hook ? 1 : Math.random() - 0.5))
+  const opening = op
+    ? `\n\nOUVERTURE TIRÉE AU SORT (à respecter) : lieu de départ ${world.entries[op.place]?.name ?? op.place} [${op.place}]${op.hook ? ` ; accroche : ${world.entries[op.hook]?.name} [${op.hook}]` : ''}${op.giver ? ` ; PNJ lié : ${world.entries[op.giver]?.name} [${op.giver}]` : ''} ; situation : ${op.situation}. « lieu_depart » = ${op.place} ; « etape » décrit cette situation précise.`
+    : ''
   const { data, usage } = await callJSON(cfg, DirectorSchema, {
     model: quick ? cfg.cheapModel : cfg.narratorModel,
     system: [{ type: 'text', text: DIRECTOR_SYSTEM }, cachedText(worldBlock(world), cfg.cacheTtl)],
-    messages: [{ role: 'user', content: `PERSONNAGE : ${camp.state.character.name}, ${camp.state.character.className}, ${camp.state.character.background}.\n\nFICHES (menaces, factions, quêtes, secrets) :\n${threats.slice(0, 40).map((e) => entryToText(e, e.fields, 600)).join('\n\n')}` }],
+    messages: [{ role: 'user', content: `PERSONNAGE : ${camp.state.character.name}, ${camp.state.character.className}, ${camp.state.character.background}.\n\nFICHES (menaces, factions, quêtes, secrets) :\n${threats.slice(0, 40).map((e) => entryToText(e, e.fields, 600)).join('\n\n')}${opening}` }],
     maxTokens: 6000,
     effort: quick ? 'low' : 'medium',
     signal: deps.signal,
@@ -459,12 +562,16 @@ export async function prepareDirector(deps: GameDeps, quick = false): Promise<vo
   camp.director = { acts: data.actes.map((a) => ({ title: a.titre, goal: a.but })), currentAct: 0, threats: threatsOut, secretsToReveal: data.secrets, hooks: data.accroches, currentStep: data.etape }
   // Lieu et PNJ de départ choisis dans la bible
   const ctx = applyCtx(deps)
-  if (world.entries[data.lieu_depart]) applyChanges(st, [{ op: 'deplacement', target: data.lieu_depart, amount: 0, text: null, raison: null, item: null }], ctx)
+  const start = op && world.entries[op.place] ? op.place : data.lieu_depart
+  if (world.entries[start]) applyChanges(st, [{ op: 'deplacement', target: start, amount: 0, text: null, raison: null, item: null }], ctx)
+  const startNpcs = [...new Set([...(op?.giver ? [op.giver] : []), ...data.pnj_depart])].filter((id) => world.entries[id]).slice(0, 3)
   applyChanges(
     st,
-    data.pnj_depart.filter((id) => world.entries[id]).map((id) => ({ op: 'rencontre' as const, target: id, amount: null, text: null, raison: null, item: null })),
+    startNpcs.map((id) => ({ op: 'rencontre' as const, target: id, amount: null, text: null, raison: null, item: null })),
     ctx,
   )
+  // Le compagnon de départ est avec le joueur, où qu'il commence.
+  for (const n of Object.values(st.npcs)) if (n.inParty) n.location = st.location
   st.zone = zoneFor(world, st.location, st.time.hour)
   camp.initialState = JSON.stringify(st)
 }
@@ -489,12 +596,16 @@ export async function openingScene(deps: GameDeps): Promise<Turn> {
   const st = camp.state
   const before = snapshot(camp)
   const present = presentNpcs(st)
-  const resolution = `SCÈNE D'OUVERTURE. Présente le personnage (${st.character.name}, ${st.character.className}, ${st.character.background}) dans ${st.locationName}, au jour ${st.time.day}, ${st.time.hour} h. ${present.length ? `PNJ présents : ${present.map((n) => n.name).join(', ')}.` : ''} ${camp.director ? `Situation voulue par le directeur : ${camp.director.currentStep}` : ''} Installe l'ambiance du monde en 3 à 5 paragraphes courts et termine sur une situation qui appelle une action.`
+  const op = camp.opening
+  const hook = op?.hook ? deps.world.entries[op.hook] : undefined
+  const resolution = `SCÈNE D'OUVERTURE. Présente le personnage (${st.character.name}, ${st.character.className}, ${st.character.background}) dans ${st.locationName}, au jour ${st.time.day}, ${st.time.hour} h, météo : ${st.time.weather}. ${present.length ? `PNJ présents : ${present.map((n) => n.name).join(', ')}.` : ''} ${op ? `Situation de départ : ${op.situation}.` : ''} ${hook ? `Accroche à amorcer (sans tout révéler) : ${hook.name} — ${field(hook, 'objectif') ?? ''}.` : ''} ${camp.director ? `Situation voulue par le directeur : ${camp.director.currentStep}` : ''} Ouvre in medias res, au milieu de cette situation : au plus une phrase d'ambiance générale, pas d'arrivée en ville ni de panorama. 3 à 5 paragraphes courts, et termine sur une situation qui appelle une action.`
   const nar = await narrate(deps, resolution, { phase: 'Le narrateur plante le décor…' })
   camp.turnCount += 1
   const turn: Turn = { n: camp.turnCount, action: 'Le début de l’aventure', actionKind: 'debut', resultLabel: 'Prologue', narration: nar.text, suggestions: toSuggestions(nar.end), events: [], zone: nar.end.zone || st.zone, place: nar.end.lieu || st.locationName, at: Date.now(), before, debug: { cost: nar.usage.usd, tokens: nar.usage } }
   turn.resolution = resolution
-  recordMemories(camp, nar.end, turn.n)
+  const mem = await memoriesOf(deps, nar.text, resolution)
+  turn.debug!.cost = nar.usage.usd + mem.usage.usd
+  recordMemories(camp, mem.memories, turn.n)
   camp.turns.push(turn)
   updateDirector(camp)
   return turn
@@ -515,7 +626,7 @@ export async function maybeSummarize(deps: GameDeps, force = false): Promise<boo
     messages: [
       {
         role: 'user',
-        content: `RÉSUMÉ EXISTANT :\n${st.summary || '(aucun)'}\n\nPNJ RENCONTRÉS :\n${npcs.map((n) => `[${n.id}] ${n.name} (${n.status}, ${n.attitude}) — sait : ${n.knows.join(' ; ') || 'rien de particulier'}`).join('\n')}\n\nTOURS RÉCENTS :\n${turns.map((t) => `Tour ${t.n} (${t.place}) — ${t.action} → ${t.resultLabel}\n${t.narration}\n${t.events.map((e) => e.text).join(' | ')}`).join('\n\n')}`,
+        content: `RÉSUMÉ EXISTANT :\n${st.summary || '(aucun)'}\n\nHEURE ACTUELLE : ${clockLabel(st.time)}\n\nPNJ RENCONTRÉS :\n${npcs.map((n) => `[${n.id}] ${n.name} (${n.status}, ${n.attitude}${n.inParty ? ', dans le groupe' : ''}) — sait : ${n.knows.join(' ; ') || 'rien de particulier'}`).join('\n')}\n\nTOURS RÉCENTS :\n${turns.map((t) => `Tour ${t.n} (${t.clock ? `${t.clock}, ` : ''}${t.place}) — ${t.action} → ${t.resultLabel}\n${t.narration}\n${t.events.map((e) => e.text).join(' | ')}`).join('\n\n')}`,
       },
     ],
     maxTokens: 6000,
